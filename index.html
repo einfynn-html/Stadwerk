@@ -286,8 +286,8 @@ for(const w of windTiles){if(!(yield*windAccessG(w,S,acc))){yield;if(C.type!==T)
 let parkWindTiles=[...windTiles];
 const spacedFromPark=i=>parkWindTiles.every(q=>cheb(i,q)>=3);
 // Maximal 600 räumlich verteilte Kandidaten prüfen; keine paarweise Vollsuche über die ganze Zone.
-const windSites=[],windStride=Math.max(1,Math.ceil(lots.length/600));
-for(let j=0;j<lots.length;j+=windStride){if(!(j&127)){yield;if(C.type!==T)return}const i=lots[j];if(!C.wet[i]&&spacedFromPark(i)&&!nearOtherIndex(i,6,isOtherBuilt))windSites.push(i)}
+let windSites=[];const windStride=Math.max(1,Math.ceil(lots.length/600));
+for(let j=0;j<lots.length;j+=windStride){if(!(j&127)){yield;if(C.type!==T)return}const i=lots[j];if(free(i)&&spacedFromPark(i)&&!nearOtherIndex(i,6,isOtherBuilt))windSites.push(i)}
 let anchor=windTiles.find(i=>C.mix[i]>=2&&C.mix[i]<=8);
 if(anchor===undefined&&windTiles.length)anchor=windTiles[0];
 // Für einen neuen Park genügt ein passendes Nachbarpaar im 3-bis-5-Tile-Abstand.
@@ -301,6 +301,8 @@ if(built.length>=5&&windCount<targetSize&&windSites.length>=2&&parkOpportunity){
 if(!(yield*windAccessG(i,S,acc,D[WIND][1])))break;
 if(put(i,WIND,acc)){added++;parkWindTiles.push(i);if(i===anchor){C.mix[i]=targetSize;touch(i)}windSites=windSites.filter(q=>free(q)&&!C.wet[q]&&parkWindTiles.every(w=>cheb(q,w)>=3)&&!nearOtherIndex(q,6,isOtherBuilt))}}
 if(added){toast=`Developing Zone hat einen Windpark mit bis zu ${targetSize} Windrädern und eigenen Zufahrten begonnen`;return}}
+// Neu gebaute Windpark-Zufahrten sind keine freien Bauplätze mehr.
+for(let j=lots.length;j--;)if(!free(lots[j]))lots.splice(j,1);
 // Grünflächen-Distrikte erhalten Parks/Wald; die Zuordnung wird mit den Planungsphasen neu berechnet.
 let greenDistrictLot=-1;if(built.length>=3&&!rand(4)&&(devFundsUnlimited()||acc.money>=D[PARK][1]))for(let j=0;j<Math.min(lots.length,1200);j++){if(!(j&127)){yield;if(C.type!==T)return}const q=lots[j];if(districtOf(q)==='green'&&!nearOther(q,1,industry)){greenDistrictLot=q;break}}
 if(greenDistrictLot>=0){put(greenDistrictLot,PARK,acc);toast='Developing Zone hat ein Grünflächengebiet erweitert';return}
@@ -656,14 +658,14 @@ for(const[a,b]of L){const x=a+C.off,z=b+C.off;if(x<0||z<0||x>=C.n||z>=C.n)contin
 const mx=x+.5+DX[d]*.47,mz=z+.5+DY[d]*.47,w=d%2?.5:.03,h=d%2?.03:.5;v.push(mx-w,y,mz-h,mx+w,y,mz-h,mx+w,y,mz+h,mx-w,y,mz-h,mx+w,y,mz+h,mx-w,y,mz+h)}}
 if(!v.length)return null;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));const mesh=new THREE.Mesh(g,material);mesh.renderOrder=9;mesh.frustumCulled=false;scene.add(mesh);return mesh}
 function rebuildDistrictMeshes(){for(const m of districtMeshes){scene.remove(m);m.geometry.dispose()}districtMeshes=[];const buckets={};for(const k of Object.keys(DISTRICT_META))buckets[k]=[];for(const area of districtAreas){const b=buckets[area.type];for(const v of area.edges)b.push(v)}for(const[k,v]of Object.entries(buckets)){if(!v.length)continue;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));const mesh=new THREE.Mesh(g,districtMaterials[k]);mesh.renderOrder=10;mesh.frustumCulled=false;scene.add(mesh);districtMeshes.push(mesh)}districtMeshVersion=districtRenderVersion}
-function drawDistrictLabels(){if(districtLabelVersion!==districtRenderVersion){districtLabelElements.forEach(e=>e.remove());districtLabelElements=[];const shown=districtAreas.slice(0,300);for(const area of shown){const e=el('div',$('view'));e.className='district-label';e.style.color=DISTRICT_META[area.type].css;districtLabelElements.push({e,area})}districtLabelVersion=districtRenderVersion}for(const q of districtLabelElements){const {area,e}=q,x=area.cx+C.off,z=area.cz+C.off,ix=clamp(x|0,0,C.n-1),iz=clamp(z|0,0,C.n-1),v=new THREE.Vector3(x,base(iz*C.n+ix)+1.4,z).project(cam);e.textContent=`${area.label} · ${vname(area.villageId)}`;e.style.display=showDistrictNames&&v.z<1&&Math.abs(v.x)<1&&Math.abs(v.y)<1?'':'none';e.style.left=(v.x+1)*W/2+'px';e.style.top=(1-v.y)*H/2+'px'}}
+function drawDistrictLabels(){if(districtLabelVersion!==districtRenderVersion){districtLabelElements.forEach(q=>q.e.remove());districtLabelElements=[];const shown=districtAreas.slice(0,300);for(const area of shown){const e=el('div',$('view'));e.className='district-label';e.style.color=DISTRICT_META[area.type].css;districtLabelElements.push({e,area})}districtLabelVersion=districtRenderVersion}for(const q of districtLabelElements){const {area,e}=q,x=area.cx+C.off,z=area.cz+C.off,ix=clamp(x|0,0,C.n-1),iz=clamp(z|0,0,C.n-1),v=new THREE.Vector3(x,base(iz*C.n+ix)+1.4,z).project(cam);e.textContent=`${area.label} · ${vname(area.villageId)}`;e.style.display=showDistrictNames&&v.z<1&&Math.abs(v.x)<1&&Math.abs(v.y)<1?'':'none';e.style.left=(v.x+1)*W/2+'px';e.style.top=(1-v.y)*H/2+'px'}}
 function outline(){const k=[C.off,C.n,devVer,C.dev?.length,C.ort?.length,flat].join();
 if(k!=devKey||C.dev!==devRef||C.ort!==ortRef){devKey=k;devRef=C.dev;ortRef=C.ort;
 for(const m of[devM,ortM])if(m){scene.remove(m);m.geometry.dispose()}
 devM=zoneOutlineMesh(C.dev||[],devMat);ortM=zoneOutlineMesh(C.ort||[],ortMat)}
 if(districtMeshVersion!==districtRenderVersion)rebuildDistrictMeshes();
 if(devM)devM.visible=showDev;if(ortM)ortM.visible=showDev;for(const m of districtMeshes)m.visible=showDistrictLines}
-function frame(now){const dt=clamp((now-prev)/1000,0,.1);prev=now;time+=dt;if(firstPerson)moveFirstPerson(dt);weather(dt);if(!job&&recalc){recalc=false;job=quick()}if(job){const t0=performance.now();do{if(job.next().done){job=null;break}}while(performance.now()-t0<2)}if(wind>2)spin+=dt*wind*.35;update();
+function frame(now){requestAnimationFrame(frame);const dt=clamp((now-prev)/1000,0,.1);prev=now;time+=dt;if(firstPerson)moveFirstPerson(dt);weather(dt);if(!job&&recalc){recalc=false;job=quick()}if(job){const t0=performance.now();try{do{if(job.next().done){job=null;break}}while(performance.now()-t0<2)}catch(e){job=null;console.error('Simulationsschritt abgebrochen:',e)}}if(wind>2)spin+=dt*wind*.35;update();
 const m=new M();traffic(dt,m);extras(anim.filter(i=>Math.abs(i%C.n-tx)+Math.abs((i/C.n|0)-tz)<dist+10),m,C,flat,windDir);
 turbines();outline();clouds.forEach((c,k)=>{const u=(k*13+time*wind*.04)%60-30;c.visible=!flat&&!!G.cl;c.position.set(tx-Math.sin(windDir)*u,0,tz+Math.cos(windDir)*u+(k*7%20)-10)});
 uploadDynamic(moving,m);
@@ -671,7 +673,7 @@ if(firstPerson){cam=persp;persp.aspect=W/H;const ground=fpGroundY(),eye=ground+1
 else if(flat){const hh=dist*.414,a=W/H;cam=ortho;Object.assign(ortho,{left:-hh*a,right:hh*a,top:hh,bottom:-hh});ortho.position.set(tx,100,tz);ortho.up.set(0,0,-1);cam.lookAt(tx,0,tz)}
 else{cam=persp;persp.aspect=W/H;persp.position.set(tx+dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),tz+dist*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(tx,0,tz)}
 cam.updateProjectionMatrix();const nf=flat||!G.fog;scene.fog.near=nf?1e6:dist*1.4*G.fog;scene.fog.far=nf?2e6:dist*3.2*G.fog;persp.near=Math.max(.3,dist*.02);persp.far=ortho.far=C.n*3+1000;cam.updateProjectionMatrix();
-{const r=clamp(dist*1.1,8,40),c=sun.shadow.camera;if(c.right!=r){Object.assign(c,{left:-r,right:r,top:r,bottom:-r});c.updateProjectionMatrix();shadowDirty=true}}sun.position.set(tx+12,13,tz+6);sun.target.position.set(tx,0,tz);tick_++;const refreshShadow=tick_<=2||(shadowDirty&&tick_-lastShadowRefresh>=18)||tick_-lastShadowRefresh>=120;ren.shadowMap.needsUpdate=refreshShadow;if(refreshShadow){shadowDirty=false;lastShadowRefresh=tick_}ren.render(scene,cam);drawLabels();drawDistrictLabels();requestAnimationFrame(frame)}
+{const r=clamp(dist*1.1,8,40),c=sun.shadow.camera;if(c.right!=r){Object.assign(c,{left:-r,right:r,top:r,bottom:-r});c.updateProjectionMatrix();shadowDirty=true}}sun.position.set(tx+12,13,tz+6);sun.target.position.set(tx,0,tz);tick_++;const refreshShadow=tick_<=2||(shadowDirty&&tick_-lastShadowRefresh>=18)||tick_-lastShadowRefresh>=120;ren.shadowMap.needsUpdate=refreshShadow;if(refreshShadow){shadowDirty=false;lastShadowRefresh=tick_}ren.render(scene,cam);drawLabels();drawDistrictLabels()}
 
 /* ---------- First-Person-Steuerung ---------- */
 function fpGroundY(){const x=clamp(Math.floor(tx),0,C.n-1),z=clamp(Math.floor(tz),0,C.n-1);return base(z*C.n+x)}
