@@ -60,10 +60,9 @@ function inDevZone(i){if(devTileCacheVer!==devVer){devTileCache.clear();const n=
 // Vom Spieler gesetzte Ortszonen sind reine Markierungen und werden von der Stadt-KI ausgelassen.
 function inManualZone(i){if(ortTileCacheVer!==devVer){ortTileCache.clear();const n=C.n,o=C.off;for(const[x,y]of C.ort||[]){const xx=x+o,yy=y+o;if(xx>=0&&yy>=0&&xx<n&&yy<n)ortTileCache.add(yy*n+xx)}ortTileCacheVer=devVer}return ortTileCache.has(i)}
 // Jedes Windrad schützt ein quadratisches Gebiet von 6 Tiles in jede Richtung.
-// Nur eigens markierte Windpark-Zufahrten dürfen als Wege in diesem Schutzgebiet liegen.
-const WIND_PATH=255;
+// Innerhalb davon sind nur Wald, Gras/Freifläche, Acker und weitere Windräder des Parks erlaubt.
 const windBuffer=i=>near(i,6,t=>t==WIND);
-function placementIssue(i,t,windAccess=false){if(t==WIND&&nearOther(i,2,u=>u==WIND))return 'Windräder brauchen mindestens 3 Tiles Abstand voneinander';if(t==WIND&&nearOtherIndex(i,6,(j,u)=>u!==GRASS&&u!==FOREST&&u!==FARM&&u!==WIND&&!(road(u)&&C.mix[j]===WIND_PATH)))return 'Windrad braucht ein freies quadratisches 6-Tile-Gebiet (Wald und Felder sind erlaubt)';if(t!=WIND&&t!=GRASS&&t!=FOREST&&t!=FARM&&windBuffer(i)&&!(windAccess&&road(t)))return 'Windrad-Schutzgebiet: Im quadratischen Umkreis von 6 Tiles sind nur Wald und Felder sowie markierte Windpark-Zufahrten erlaubt';if(industry(t)&&nearOther(i,1,home))return 'Industrie braucht mindestens ein Feld Abstand zu Wohngebieten';if(home(t)&&nearOther(i,1,industry))return 'Wohngebiete brauchen mindestens ein Feld Abstand zur Industrie';return ''}
+function placementIssue(i,t){if(t==WIND&&nearOther(i,6,u=>u!==GRASS&&u!==FOREST&&u!==FARM&&u!==WIND))return 'Windrad braucht ein freies quadratisches 6-Tile-Gebiet (Wald und Felder sind erlaubt)';if(t!=WIND&&t!=GRASS&&t!=FOREST&&t!=FARM&&windBuffer(i))return 'Windrad-Schutzgebiet: Im quadratischen Umkreis von 6 Tiles sind nur Wald und Felder erlaubt';if(industry(t)&&nearOther(i,1,home))return 'Industrie braucht mindestens ein Feld Abstand zu Wohngebieten';if(home(t)&&nearOther(i,1,industry))return 'Wohngebiete brauchen mindestens ein Feld Abstand zur Industrie';return ''}
 const key=i=>(i/C.n/4|0)*100000+(i%C.n/4|0);
 function touch(i){changed.add(key(i));for(const m of around(i))changed.add(key(m))}
 function*statsG(){const T=C.type,n=T.length;let pop=0,jobs=0,ho=0,si=0,pa=0,up=0,developed=0,green=0,windCount=0;
@@ -104,7 +103,7 @@ const top=!tw.some(q=>Math.abs(q%n-i%n)<=8&&Math.abs((q/n|0)-(i/n|0))<=8)?1:home
 if(l<top&&left[g]>0&&rand(8+C.tax)<3+(c>>2&1)+(c>>3&1)){C.lvl[i]++;touch(i);left[g]-=home(t)?8:12}
 else if(l>1&&left[g]<-60&&!rand(40)){C.lvl[i]--;touch(i)}}
 yield*developG();if(C.type!==T)return;if(C.day%10==0){C.money+=(yield*statsG()).bal;payVillages();if(C.day%30==0)yield*saveG(slot)}}
-function put(i,t,acc=C,variantOverride=null,windAccess=false){if(placementIssue(i,t,windAccess))return false;const unlimited=acc!==C&&devFundsUnlimited(),freePlayer=acc===C&&!moneyEnabled;if(!unlimited&&!freePlayer&&acc.money<D[t][1])return false;if(!unlimited&&!freePlayer)acc.money-=D[t][1];C.type[i]=t;C.lvl[i]=road(t)?50:0;C.vr[i]=variantOverride??(road(t)?0:t==WIND?devWindVariant():NAMES[t]?.length?128+rand(NAMES[t].length):0);C.wid[i]=road(t)?1:0;C.mix[i]=0;touch(i);return true}
+function put(i,t,acc=C,variantOverride=null){if(placementIssue(i,t))return false;const unlimited=acc!==C&&devFundsUnlimited(),freePlayer=acc===C&&!moneyEnabled;if(!unlimited&&!freePlayer&&acc.money<D[t][1])return false;if(!unlimited&&!freePlayer)acc.money-=D[t][1];C.type[i]=t;C.lvl[i]=road(t)?50:0;C.vr[i]=variantOverride??(road(t)?0:t==WIND?devWindVariant():NAMES[t]?.length?128+rand(NAMES[t].length):0);C.wid[i]=road(t)?1:0;C.mix[i]=0;touch(i);return true}
 const free=i=>!C.wet[i]&&(C.type[i]==GRASS||C.type[i]==FOREST);
 function*someG(L,f){for(let k=0;k<L.length;k++){if(!(k&63))yield;if(f(L[k]))return true}return false}
 /* ---------- Stadt-KI: organisches Wachstum in der Developing Zone ---------- */
@@ -123,15 +122,6 @@ if(!devFundsUnlimited()&&acc.money<path.length*D[ROAD][1]){toast='Dorfkasse reic
 for(const j of path)put(j,ROAD,acc);return true}
 for(const m of around(i)){if(!road(T[m])&&!pass(m))continue;const v=c+(road(T[m])?1:2+rand(5)+Math.round(Math.abs(C.h[m]-C.h[i])*8)+(zone(T[m])?12:0));if(v<(best.get(m)??1e9)){best.set(m,v);from.set(m,i);(Q[v]||(Q[v]=[])).push(m)}}}
 return false}
-// Jeder Windrad-Standort erhält eine eigene, markierte Zufahrt zum vorhandenen Straßennetz.
-// Die Zufahrt darf als einzige Ausnahme durch den 6-Tile-Schutzbereich führen.
-function*windAccessG(turbine,S,acc,reserve=0){const T=C.type,starts=around(turbine).filter(i=>S.has(i)&&(free(i)||road(T[i])));
-const direct=starts.find(i=>road(T[i]));if(direct!==undefined){if(C.mix[direct]!==WIND_PATH){C.mix[direct]=WIND_PATH;touch(direct)}return true}
-const from=new Map(),seen=new Set(),Q=[];for(const i of starts)if(free(i)&&!seen.has(i)){seen.add(i);from.set(i,-1);Q.push(i)}
-for(let h=0;h<Q.length;h++){if(!(h&255)){yield;if(C.type!==T)return false}const i=Q[h];
-if(around(i).some(q=>road(T[q]))){const path=[];for(let j=i;j>=0;j=from.get(j))path.push(j);const cost=path.length*D[ROAD][1];if(!devFundsUnlimited()&&acc.money<cost+reserve){toast='Dorfkasse reicht nicht für Windpark und Zufahrt';return false}
-for(let k=path.length-1;k>=0;k--){const j=path[k];if(!road(T[j])){if(!put(j,ROAD,acc,null,true))return false;C.mix[j]=WIND_PATH;touch(j)}}return true}
-for(const m of around(i))if(S.has(m)&&!seen.has(m)&&free(m)){seen.add(m);from.set(m,i);Q.push(m)}}return false}
 // Zusammenhängende Straßennetze, die die Zone berühren (größtes zuerst)
 function*netsG(starts){const T=C.type,seen=new Set(),nets=[];let k=0;
 for(const a of starts){if(seen.has(a))continue;const net=new Set([a]);seen.add(a);
@@ -255,28 +245,18 @@ const greenNeed=Math.max(1,Math.ceil(built.length/8));if(built.length>=4&&greenC
 // Windparks: Die Zielgröße variiert pro Standort zwischen 2 und 8 Windrädern.
 // Ein markiertes Anker-Windrad speichert die Zielgröße in C.mix und hält sie auch nach Speichern/Laden stabil.
 // Das quadratische 6-Tile-Schutzgebiet gilt für alle Windräder; Wald, Gras/Freifläche und Acker bleiben erlaubt.
-const isOtherBuilt=(j,t)=>t!==GRASS&&t!==FOREST&&t!==FARM&&t!==WIND&&!(road(t)&&C.mix[j]===WIND_PATH);
-// Bestehende Windräder werden bei jedem Entwicklungszyklus an das Wegenetz angebunden.
-for(const w of windTiles){if(!(yield*windAccessG(w,S,acc))){yield;if(C.type!==T)return}}
-let parkWindTiles=[...windTiles];
-const spacedFromPark=i=>parkWindTiles.every(q=>cheb(i,q)>=3);
-let windSites=L.filter(i=>free(i)&&!C.wet[i]&&spacedFromPark(i)&&!nearOtherIndex(i,6,isOtherBuilt));
+const parkSet=new Set(windTiles),isOtherBuilt=(j,t)=>t!==GRASS&&t!==FOREST&&t!==FARM&&t!==WIND;
+let windSites=L.filter(i=>free(i)&&!C.wet[i]&&!nearOtherIndex(i,6,isOtherBuilt));
 let anchor=windTiles.find(i=>C.mix[i]>=2&&C.mix[i]<=8);
 if(anchor===undefined&&windTiles.length)anchor=windTiles[0];
-// Einen neuen Park nur dort beginnen, wo mindestens zwei Standorte mit 3 Tiles Abstand zusammenpassen.
-if(anchor===undefined&&windSites.length){const starts=windSites.filter(a=>windSites.some(q=>q!==a&&cheb(q,a)>=3&&cheb(q,a)<=5));if(starts.length)anchor=starts[rand(starts.length)]}
+// Einen neuen Park nur dort beginnen, wo mindestens zwei Windrad-Standorte zusammenpassen.
+if(anchor===undefined&&windSites.length){const starts=windSites.filter(a=>windSites.some(q=>q!==a&&cheb(q,a)>=2&&cheb(q,a)<=5));if(starts.length)anchor=starts[rand(starts.length)]}
 let targetSize=anchor===undefined?0:(C.mix[anchor]>=2&&C.mix[anchor]<=8?C.mix[anchor]:windParkSize(anchor));
 if(windTiles.length&&!(C.mix[anchor]>=2&&C.mix[anchor]<=8)){C.mix[anchor]=targetSize;touch(anchor)}
 // Jede Zone bekommt gelegentlich die Chance auf einen Windpark (ca. 20 % pro Bauzyklus).
 // Sobald ein Park begonnen wurde, wird er in weiteren Zyklen fertiggestellt.
 const parkOpportunity=windCount>0||!rand(5);
-if(built.length>=5&&windCount<targetSize&&windSites.length>=2&&parkOpportunity){let added=0;for(let k=0;k<Math.min(2,targetSize-windCount)&&windSites.length;k++){if(!devFundsUnlimited()&&acc.money<D[WIND][1])break;const at=windCount===0&&added===0?windSites.indexOf(anchor):windSites.findIndex(q=>cheb(q,anchor)>=3&&cheb(q,anchor)<=5&&parkWindTiles.every(w=>cheb(q,w)>=3));if(at<0)break;const i=windSites.splice(at,1)[0];
-if(!(yield*windAccessG(i,S,acc,D[WIND][1])))break;
-if(put(i,WIND,acc)){added++;parkWindTiles.push(i);if(i===anchor){C.mix[i]=targetSize;touch(i)}windSites=windSites.filter(q=>free(q)&&!C.wet[q]&&parkWindTiles.every(w=>cheb(q,w)>=3)&&!nearOtherIndex(q,6,isOtherBuilt))}}
-if(added){toast=`Developing Zone hat einen Windpark mit bis zu ${targetSize} Windrädern und eigenen Zufahrten begonnen`;return}}
-// Grünflächen-Distrikte erhalten Parks/Wald; die Zuordnung wird mit den Planungsphasen neu berechnet.
-const greenDistrictLots=lots.filter(q=>districtOf(q)==='green'&&!nearOther(q,1,industry));
-if(greenDistrictLots.length&&built.length>=3&&!rand(4)&& (devFundsUnlimited()||acc.money>=D[PARK][1])){const q=greenDistrictLots[rand(greenDistrictLots.length)];put(q,PARK,acc);toast='Developing Zone hat ein Grünflächengebiet erweitert';return}
+if(built.length>=5&&windCount<targetSize&&windSites.length>=2&&parkOpportunity){let added=0;for(let k=0;k<Math.min(2,targetSize-windCount)&&windSites.length;k++){if(!devFundsUnlimited()&&acc.money<D[WIND][1])break;const at=windCount===0&&added===0?windSites.indexOf(anchor):windSites.findIndex(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5);if(at<0)break;const i=windSites.splice(at,1)[0];if(put(i,WIND,acc)){added++;if(i===anchor){C.mix[i]=targetSize;touch(i)}windSites=windSites.filter(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5)}}if(added){toast=`Developing Zone hat einen Windpark mit bis zu ${targetSize} Windrädern begonnen (6-Tile-Schutzgebiet)`;return}}
 // Solarflächen begrenzen: höchstens zwei je Zone und maximal eine je zwölf bebaute Felder.
 const solarLimit=Math.min(2,Math.floor(built.length/12));
 if(solarCount>solarLimit){const excess=L.find(i=>T[i]==SOLAR);if(excess!==undefined&&demolishZoneItem(excess,acc)){toast='Developing Zone hat überschüssige Solaranlagen entfernt';return}}
@@ -285,22 +265,13 @@ if(dark>=0&&lots.length&&solarCount<solarLimit){put(take(lots.reduce((a,b)=>cheb
 if(built.length>=8&&lots.length)for(const[t,r]of[[TOWER,8],[POLICE,9],[FIRE,9],[HOSP,12],[CHURCH,12],[PARK,5]]){
 const i=lots[rand(lots.length)];let c=0;each(i,4,u=>{if(home(u))c++});if(c>=5&&!near(i,r,u=>u==t)){put(take(i),t,acc);return}}
 const want=['r','c','i'].filter(g=>need[g]>0&&open[g]<4).sort((a,b)=>need[b]-need[a]);
-// Die Development Zone wird in weiche, zusammenhängende Nutzungsgebiete gegliedert.
-// Der Planungszyklus wechselt regelmäßig: Wohn-, Gewerbe-, Industrie-, Grün- und Windbereiche
-// können sich dadurch im Laufe der Zeit verschieben, ohne manuelle Ortszonen anzutasten.
-const districtOf=i=>{const phase=Math.floor(C.day/45),v=noise(i,5,810+phase*37);return v<.19?'green':v<.34?'wind':v<.53?'industry':v<.76?'commercial':'residential'};
-const districtScore=(i,g)=>{const d=districtOf(i);return d===(g==='r'?'residential':g==='c'?'commercial':'industry')?3:d==='green'?-2:d==='wind'?-1:0};
 // Anpassen: leere Bauplätze ohne Bedarf auf die gefragteste Nutzung umwidmen
 const top=['r','c','i'].sort((a,b)=>need[b]-need[a])[0],cat=t=>home(t)?'r':t==SHOP||t==HARBOR?'c':'i';
 if(need[top]>0){const i=built.find(i=>!C.lvl[i]&&cat(C.type[i])!=top&&need[cat(C.type[i])]<=0);if(i!==undefined)put(i,top=='r'?ROW:top=='c'?SHOP:WORKS,acc)}
 if(!want.length)return;
 if(lots.length<45&&main.size)street(S,[...roads].filter(i=>main.has(i)),acc);
-for(let k=0;k<2&&lots.length;k++){let g=want[k%want.length];
-// Die Gebietsnutzung lenkt die Bauauswahl, darf sich aber mit dem nächsten Planungszyklus ändern.
-const districtLots=lots.filter(q=>districtScore(q,g)>0);
-if(districtLots.length)g=['r','c','i'].sort((a,b)=>districtScore(districtLots[0],b)-districtScore(districtLots[0],a))[0];
-const candidates=lots.filter(q=>(g=='r'?!nearOther(q,1,industry):g=='i'?!nearOther(q,1,home):true));if(!candidates.length)continue;let i,b;
-for(let s=0;s<Math.min(40,candidates.length);s++){const q=candidates[rand(candidates.length)],r=rate(q,g);r.v+=districtScore(q,g)*18;if(!b||r.v>b.v){i=q;b=r}}
+for(let k=0;k<2&&lots.length;k++){const g=want[k%want.length],candidates=lots.filter(q=>g=='r'?!nearOther(q,1,industry):g=='i'?!nearOther(q,1,home):true);if(!candidates.length)continue;let i,b;
+for(let s=0;s<Math.min(40,candidates.length);s++){const q=candidates[rand(candidates.length)],r=rate(q,g);if(!b||r.v>b.v){i=q;b=r}}
 if(!b||b.blocked)continue;const t=g=='r'?(b.ind>2?POOR:b.s>2||b.h>20?MID:ROW):g=='c'?(b.wet?HARBOR:SHOP):WORKS;
 if(!placementIssue(i,t)&&(devFundsUnlimited()||acc.money>=D[t][1])){if(gradeZoneSite(i,S))toast='Developing Zone hat das Gelände für einen Bauplatz angepasst';put(take(i),t,acc)}}}
 const store={get:k=>{try{return localStorage.getItem('sw3d_'+k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem('sw3d_'+k,v);return true}catch(e){return false}}};
@@ -582,7 +553,6 @@ for(const s of[-1,1])m.box(x+dx*.185-dz*s*.035-.012,y+.025,z+dz*.185+dx*s*.035-.
 const $=id=>document.getElementById(id),view=$('view'),SKY=0xC9DAE6;
 const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(1,devicePixelRatio));ren.shadowMap.enabled=true;ren.shadowMap.type=THREE.PCFShadowMap;ren.shadowMap.autoUpdate=false;view.appendChild(ren.domElement);
 const mat=new THREE.MeshPhongMaterial({vertexColors:true,flatShading:true,side:THREE.DoubleSide,shininess:0});
-const moving=new THREE.Mesh(new THREE.BufferGeometry(),mat);moving.frustumCulled=false;moving.castShadow=false;moving.receiveShadow=false;scene.add(moving);
 function lights(sc){sc.add(new THREE.HemisphereLight(0xCFE2F5,0x6E6048,.55));const s=new THREE.DirectionalLight(0xFFE6BC,.75);s.position.set(8,14,5);sc.add(s,s.target);return s}
 const scene=new THREE.Scene();{const c=document.createElement('canvas');c.width=2;c.height=256;const g=c.getContext('2d'),q=g.createLinearGradient(0,0,0,256);q.addColorStop(0,'#4F83BC');q.addColorStop(.55,'#93B8D8');q.addColorStop(1,'#C9DAE6');g.fillStyle=q;g.fillRect(0,0,2,256);scene.background=new THREE.CanvasTexture(c)}scene.fog=new THREE.Fog(SKY,25,60);
 const sun=lights(scene);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.001;Object.assign(sun.shadow.camera,{left:-25,right:25,top:25,bottom:-25,far:60});sun.shadow.camera.updateProjectionMatrix();
@@ -592,13 +562,11 @@ let cam=persp,tx=24,tz=24,dist=18,yaw=.6,pitch=.9,flat=store.get('flat')=='1',W=
 let firstPerson=false,fpPreviousFlat=false,fpPitch=0,fpPointer=null,fpLastX=0,fpLastY=0;const fpKeys=new Set();
 function resize(){W=view.clientWidth||1;H=view.clientHeight||1;ren.setSize(W,H)}
 new ResizeObserver(resize).observe(view);
-const chunks=new Map();
+const chunks=new Map();let moving=null;
 function drop(k){const c=chunks.get(k);if(c){scene.remove(c.mesh);c.mesh.geometry.dispose();chunks.delete(k)}}
 function sig(i,lod){let s=[lod,C.type[i],C.lvl[i],C.vr[i],C.wid[i],C.mix[i],C.pow[i],C.h[i],C.wet[i]].join();for(let d=0;d<4;d++){const j=next(i,d);if(j>=0)s+=','+C.type[j]+'.'+C.wet[j]+'.'+C.h[j]}return s}
 function join(list){const n=list.reduce((a,q)=>a+q.p.length,0),p=new Float32Array(n),c=new Float32Array(n);let o=0;for(const q of list){p.set(q.p,o);c.set(q.c,o);o+=q.p.length}
 const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('color',new THREE.BufferAttribute(c,3));const m=new THREE.Mesh(g,mat);m.castShadow=m.receiveShadow=true;return m}
-// Dynamische Objekte behalten eine GPU-Geometrie und aktualisieren nur deren Puffer.
-function uploadDynamic(mesh,m){const g=mesh.geometry;const put=(name,data)=>{let a=g.getAttribute(name);if(!a||a.array.length<data.length){let cap=Math.max(1024,a?a.array.length*2:1024);while(cap<data.length)cap*=2;a=new THREE.BufferAttribute(new Float32Array(cap),3);a.setUsage(THREE.DynamicDrawUsage);g.setAttribute(name,a)}a.array.set(data,0);a.needsUpdate=true;if(a.updateRange){a.updateRange.offset=0;a.updateRange.count=data.length}};put('position',m.p);put('color',m.c);g.setDrawRange(0,m.p.length/3)}
 function update(){let re=false;
 if(dirty){[...chunks.keys()].forEach(drop);changed.clear();dirty=false;people=stats().pop;re=true}
 if(changed.size){changed.forEach(k=>{const c=chunks.get(k);if(c)c.stale=true});changed.clear()}
@@ -612,15 +580,15 @@ for(const[,k,lod]of todo){const old=chunks.get(k),c={roads:[],anim:[],lod,parts:
 for(let z=z0;z<Math.min(C.n,z0+4);z++)for(let x=x0;x<Math.min(C.n,x0+4);x++){const i=z*C.n+x,sg=c.parts?sig(i,lod):'';let q=old?.parts?.get(i);
 if(!q||q.sg!==sg){const m=new M(),ro=[],an=[];m.grain=true;m.lod=lod;tile(i,m,C,flat,ro,an);q={sg,p:new Float32Array(m.p),c:new Float32Array(m.c),ro,an}}
 c.parts?.set(i,q);list.push(q);c.roads.push(...q.ro);c.anim.push(...q.an)}
-const mesh=join(list);mesh.castShadow=!lod;scene.add(mesh);if(old){scene.remove(old.mesh);old.mesh.geometry.dispose()}c.mesh=mesh;chunks.set(k,c);re=true;shadowDirty=true;if(performance.now()-t0>3)break}
+drop(k);c.mesh=join(list);c.mesh.castShadow=!lod;scene.add(c.mesh);chunks.set(k,c);re=true;if(performance.now()-t0>3)break}
 if(re){roads=[];anim=[];chunks.forEach(c=>{roads.push(...c.roads);anim.push(...c.anim)})}}
-let prev=0,tick_=0,shadowDirty=true,lastShadowRefresh=-120;
+let prev=0,tick_=0;
 const TG=new Map(),GC=new Map(),clouds=[];
 function geo(v,part){const k=v+'_'+part+'_'+flat;if(!GC.has(k)){const m=new M();rotor(m,0,flat?0:-spec(v).h,0,v,0,0,flat,part);GC.set(k,m.mesh(mat).geometry)}return GC.get(k)}
 function turbines(){const seen=new Set();for(const i of anim){if(C.type[i]!=WIND)continue;seen.add(i);const v=C.vr[i],k=v+'_'+flat,S=spec(v);let t=TG.get(i);
-if(!t||t.k!=k){if(t)scene.remove(t.g);const g=new THREE.Group(),R=new THREE.Mesh(geo(v,2),mat);if(!flat)g.add(new THREE.Mesh(geo(v,1),mat));g.add(R);g.children.forEach(c=>c.castShadow=true);scene.add(g);TG.set(i,t={g,R,k});shadowDirty=true}
+if(!t||t.k!=k){if(t)scene.remove(t.g);const g=new THREE.Group(),R=new THREE.Mesh(geo(v,2),mat);if(!flat)g.add(new THREE.Mesh(geo(v,1),mat));g.add(R);g.children.forEach(c=>c.castShadow=true);scene.add(g);TG.set(i,t={g,R,k})}
 t.g.position.set(i%C.n+.5,base(i)+(flat?0:S.h),(i/C.n|0)+.5);const a=spin*(1.25-S.j*.1)+i;if(flat)t.R.rotation.y=-a;else{t.g.rotation.y=-windDir;if(S.bk==5)t.R.rotation.y=-a*1.6;else t.R.rotation.z=a}}
-TG.forEach((t,i)=>{if(!seen.has(i)){scene.remove(t.g);TG.delete(i);shadowDirty=true}})}
+TG.forEach((t,i)=>{if(!seen.has(i)){scene.remove(t.g);TG.delete(i)}})}
 for(let k=0;k<6;k++){const m=new M();for(let j=0;j<7;j++)m.blob(j*.32+(j%3)*.1,7+(j%3)*.13,Math.sin(j*2.3+k)*.35,.3+((j+k)%3)*.1,j%3?0xF4F6F8:0xE3E9F0);const c=m.mesh(mat);c.castShadow=false;scene.add(c);clouds.push(c)}
 const devMat=new THREE.MeshBasicMaterial({color:0xFFE14D,side:THREE.DoubleSide,depthTest:false,fog:false});
 const ortMat=new THREE.MeshBasicMaterial({color:0x33E0D1,side:THREE.DoubleSide,depthTest:false,fog:false});
@@ -636,12 +604,12 @@ if(devM)devM.visible=showDev;if(ortM)ortM.visible=showDev}
 function frame(now){const dt=clamp((now-prev)/1000,0,.1);prev=now;time+=dt;if(firstPerson)moveFirstPerson(dt);weather(dt);if(!job&&recalc){recalc=false;job=quick()}if(job){const t0=performance.now();do{if(job.next().done){job=null;break}}while(performance.now()-t0<2)}if(wind>2)spin+=dt*wind*.35;update();
 const m=new M();traffic(dt,m);extras(anim.filter(i=>Math.abs(i%C.n-tx)+Math.abs((i/C.n|0)-tz)<dist+10),m,C,flat,windDir);
 turbines();outline();clouds.forEach((c,k)=>{const u=(k*13+time*wind*.04)%60-30;c.visible=!flat&&!!G.cl;c.position.set(tx-Math.sin(windDir)*u,0,tz+Math.cos(windDir)*u+(k*7%20)-10)});
-uploadDynamic(moving,m);
+if(moving){scene.remove(moving);moving.geometry.dispose()}moving=m.mesh(mat);scene.add(moving);
 if(firstPerson){cam=persp;persp.aspect=W/H;const ground=fpGroundY(),eye=ground+1.62,cp=Math.cos(fpPitch);persp.position.set(tx,eye,tz);persp.lookAt(tx-Math.sin(yaw)*cp,eye+Math.sin(fpPitch),tz-Math.cos(yaw)*cp)}
 else if(flat){const hh=dist*.414,a=W/H;cam=ortho;Object.assign(ortho,{left:-hh*a,right:hh*a,top:hh,bottom:-hh});ortho.position.set(tx,100,tz);ortho.up.set(0,0,-1);cam.lookAt(tx,0,tz)}
 else{cam=persp;persp.aspect=W/H;persp.position.set(tx+dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),tz+dist*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(tx,0,tz)}
 cam.updateProjectionMatrix();const nf=flat||!G.fog;scene.fog.near=nf?1e6:dist*1.4*G.fog;scene.fog.far=nf?2e6:dist*3.2*G.fog;persp.near=Math.max(.3,dist*.02);persp.far=ortho.far=C.n*3+1000;cam.updateProjectionMatrix();
-{const r=clamp(dist*1.1,8,40),c=sun.shadow.camera;if(c.right!=r){Object.assign(c,{left:-r,right:r,top:r,bottom:-r});c.updateProjectionMatrix();shadowDirty=true}}sun.position.set(tx+12,13,tz+6);sun.target.position.set(tx,0,tz);tick_++;const refreshShadow=tick_<=2||(shadowDirty&&tick_-lastShadowRefresh>=18)||tick_-lastShadowRefresh>=120;ren.shadowMap.needsUpdate=refreshShadow;if(refreshShadow){shadowDirty=false;lastShadowRefresh=tick_}ren.render(scene,cam);drawLabels();requestAnimationFrame(frame)}
+{const r=clamp(dist*1.1,8,40),c=sun.shadow.camera;if(c.right!=r){Object.assign(c,{left:-r,right:r,top:r,bottom:-r});c.updateProjectionMatrix()}}sun.position.set(tx+12,13,tz+6);sun.target.position.set(tx,0,tz);ren.shadowMap.needsUpdate=++tick_%6==0||tick_<3;ren.render(scene,cam);drawLabels();requestAnimationFrame(frame)}
 
 /* ---------- First-Person-Steuerung ---------- */
 function fpGroundY(){const x=clamp(Math.floor(tx),0,C.n-1),z=clamp(Math.floor(tz),0,C.n-1);return base(z*C.n+x)}
