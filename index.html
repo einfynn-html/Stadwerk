@@ -145,14 +145,14 @@ let devErase=false;
 function blocky(m){for(let d=0;d<4;d++){const a=next(m,d),b=next(m,(d+1)%4);if(a<0||b<0||!road(C.type[a])||!road(C.type[b]))continue;const c=next(a,(d+1)%4);if(c>=0&&road(C.type[c]))return 1}return 0}
 function roadPut(j,acc){const w=windBuffer(j)||districtOf(j)==='wind',ok=put(j,ROAD,acc,null,w);if(ok&&w)C.mix[j]=WIND_PATH;return ok}
 function*linkG(src,goal,acc){const T=C.type,from=new Map(),best=new Map(),Q=[[]];
-const pass=i=>free(i)||(zone(T[i])&&!C.wet[i]);
+const pass=i=>free(i)||(zone(T[i])&&!C.wet[i])||C.wet[i]&&T[i]==GRASS;
 for(const i of src){best.set(i,0);Q[0].push(i)}
 for(let c=0,k=0;c<Q.length&&k<20000;c++)for(const i of Q[c]||[]){if(best.get(i)!=c)continue;if(!(++k&255)){yield;if(C.type!==T)return false}
 if(around(i).some(goal)){const path=[];for(let j=i;j!==undefined;j=from.get(j))if(!road(T[j]))path.push(j);
 const block=path.filter(j=>building(T[j]));if(block.length){for(const j of block)if(C.bau[j]<=100)startDemo(j);toast='Für eine neue Straße werden Häuser abgerissen';return true}
 if(!devFundsUnlimited()&&acc.money<path.length*D[ROAD][1]){toast='Dorfkasse reicht nicht für die Straßenverbindung';return true}
-const look=1+4*lookFor(path[path.length>>1]??i);gradePath(path.filter(j=>!(cityOk()&&flatT[j]===flatT[j])));for(const j of path)if(roadPut(j,acc)&&C.mix[j]!=WIND_PATH){C.wid[j]=look;if(diagAI)C.vr[j]=4}return true}
-for(const m of around(i)){if(!road(T[m])&&!pass(m))continue;const v=c+(road(T[m])?1:(planned(m)?2:4)+blocky(m)*9+Math.round(Math.abs(C.h[m]-C.h[i])*8)+(C.bau[m]>100?0:zone(T[m])?12:0));if(v<(best.get(m)??1e9)){best.set(m,v);from.set(m,i);(Q[v]||(Q[v]=[])).push(m)}}}
+const look=1+4*lookFor(path[path.length>>1]??i);gradePath(path.filter(j=>!(cityOk()&&flatT[j]===flatT[j])));for(const j of path)if(roadPut(j,acc)&&C.mix[j]!=WIND_PATH){C.wid[j]=look;if(diagAI)C.vr[j]=4}if(deckBridges(path))toast='Developing Zone baut eine Brücke';return true}
+for(const m of around(i)){if(!road(T[m])&&!pass(m))continue;const v=c+(road(T[m])?1:(planned(m)?2:4)+(C.wet[m]?18:0)+blocky(m)*9+Math.round(Math.abs((C.wet[m]?.2:C.h[m])-(C.wet[i]?.2:C.h[i]))*8)+(C.bau[m]>100?0:zone(T[m])?12:0));if(v<(best.get(m)??1e9)){best.set(m,v);from.set(m,i);(Q[v]||(Q[v]=[])).push(m)}}}
 return false}
 // Jeder Windrad-Standort erhält eine eigene, markierte Zufahrt zum vorhandenen Straßennetz.
 // Die Zufahrt darf als einzige Ausnahme durch den 6-Tile-Schutzbereich führen.
@@ -442,7 +442,7 @@ mesh(mat){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE
 const COL=[0xE07A5F,0x9A8C7A,0xB65338,0x4F8FD0,0x8E7A5E,0xC99F30,0x3D6F8E,0x6E5A7E,0x23457A,0x2E8B72,0x5A7D9A,0x4C8246,0xB5558A,0xD08A20],
 GLY=[56,16,191,493,383,455,151,367,341,16,506,186,381],SG=[146,23,383,495];
 COL.push(0,0x2F5D9A,0xC0392B,0xD9455F,0x8E6BAF);GLY.push(0,0,508,500,381,186);COL[HIGH-ROW]=0x4F6D8F;GLY[HIGH-ROW]=438;COL[REST-ROW]=0x2F5D9A;GLY[REST-ROW]=341;COL[PARKLOT-ROW]=0x3F6FB5;GLY[PARKLOT-ROW]=475;
-const base=(i,S=C)=>S.wet[i]?.2:S.h[i];
+const base=(i,S=C)=>S.wet[i]?(S===C&&road(S.type[i])?Math.max(.2,S.h[i]):.2):S.h[i];
 function tile(i,m,S,flat,roads,anim){
 const n=S.n,x=i%n,z=i/n|0,t=S.type[i],y=base(i,S),bz=S.bau?S.bau[i]:0,l=bz&&zone(t)?Math.max(1,S.lvl[i]):S.lvl[i],v=S.vr[i],q=v>=128&&t!=WIND?v-128:-1,a=q<0?v&3:q%4,b=q<0?v>>2&3:q%3,c=q<0?v>>4&1:q&1,e=q<0?v>>5&3:q%4;
 const box=(dx,dy,dz,w,h,d,col)=>m.box(x+dx,y+dy,z+dz,w,h,d,col);
@@ -745,7 +745,8 @@ if(a!==null&&b!==null){const p=t*(1-u),q=u*(1-t);return p+q<1e-5?(t>.5?(a+b)/2:0
 function surfaceY(x,z){const X=clamp(Math.floor(x),0,C.n-1),Z=clamp(Math.floor(z),0,C.n-1),i=Z*C.n+X;if(!road(C.type[i]))return groundIn(i,x,z);const b=C.bau[i];return b&&b<=15&&!C.wet[i]?fixY(i,2,x,z)+.01:base(i)+roadLift(i,C,clamp(x-X-.5,-.5,.5),clamp(z-Z-.5,-.5,.5))+.034}
 const spotOf=(x,z)=>x*73+z*151,modp=(q,k)=>((q%k)+k)%k;
 function lampAt(i){if(C.bau[i])return false;const sp=SPEC(i),x=i%C.n,z=i/C.n|0;if(sp.n||WI(i)==3||modp(spotOf(x-C.off,z-C.off),3))return false;const dL=isDiag(i);if(dL&&dL[0]==2&&(edgeDiag(i,2)||edgeDiag(i,3)))return false;const q=next(i,2),w=next(i,3),o=i-C.n-1;return!(q>=0&&w>=0&&o>=0&&road(C.type[q])&&road(C.type[w])&&road(C.type[o]))}
-function drawRoad(i,m,S,x,y,z,spot,R){const bz=S.bau?S.bau[i]:0,bq=(bz-1)%100/99,raw=bz>100?bq<.1:bq<GRADE;if(bz&&raw){if((m.lod|0)<2)for(let k=0;k<4;k++)cone(m,x+.15+(k&1)*.7,z+.15+(k>>1)*.7,groundY(x+.15+(k&1)*.7,z+.15+(k>>1)*.7));return}
+function drawRoad(i,m,S,x,y,z,spot,R){const bz=S.bau?S.bau[i]:0,bq=(bz-1)%100/99,raw=bz>100?bq<.1:bq<GRADE;if(bz&&raw&&S.wet[i]){const y=base(i,S);m.tube(x+.5,z+.5,-.3,y-.06,.075,.065,0x9C998F,8);m.box(x+.34,y-.1,z+.34,.32,.04,.32,0xA9A69E);return}
+if(bz&&raw){if((m.lod|0)<2)for(let k=0;k<4;k++)cone(m,x+.15+(k&1)*.7,z+.15+(k>>1)*.7,groundY(x+.15+(k&1)*.7,z+.15+(k>>1)*.7));return}
 const t=S.type[i],lod=m.lod|0,wi=S.wid[i]&3,w=RW[wi],hw=w/2,sp0=RS[(S.wid[i]>>2)%RS.length],sp=!bz?sp0:bz>100?(bq>.4?{b:0x4A4D52,s:0,p:'patch'}:{b:0x8C857A,s:0,p:'gravel'}):bq<.58?{b:0x9A948A,s:0,p:'gravel'}:bq<.92?{b:0x25272B,s:sp0.s}:{...sp0,x:0},L=linksAt(i,S),hwE=S===C&&isHwy(i)?edgeDir(i):-1,n=(hwE>=0&&!L.includes(hwE)&&next(i,hwE)<0&&(L.push(hwE),L.sort()),L.length),circ=t==CIRCLE,gw=Math.min(.07,.5-hw),wet=S.wet[i],sloped=L.some(d=>Math.abs(base(next(i,d,S),S)-y)>.01),from=m.p.length;
 const pav=sp.b,sw=sp.s,ln=bz&&(bz>100||bq<.92)?0:sp.l||0,edge=d=>{const q=next(i,d,S),k=S.type[q]==CIRCLE||circ?1:RW[S.wid[q]&3]/w;return q<0?1:Math.min(1,k)};
 const Q=(c,h,a,b,e,f)=>m.quad(c,x+.5+a[0],y+h,z+.5+a[1],x+.5+b[0],y+h,z+.5+b[1],x+.5+e[0],y+h,z+.5+e[1],x+.5+f[0],y+h,z+.5+f[1]),T=(c,h,a,b,e)=>m.tri(c,x+.5+a[0],y+h,z+.5+a[1],x+.5+b[0],y+h,z+.5+b[1],x+.5+e[0],y+h,z+.5+e[1]);
@@ -802,7 +803,7 @@ if(sp.e||wi>=2)for(const s of[-1,1])rib(r,s*(hw-.022)-.005,s*(hw-.022)+.005,M,ln
 // Allee: grüner Mittelstreifen
 if(wi==3&&through&&sp0.x=='rail'&&!bz){const r=runs[0];for(const s of[-.012,.012])wall(r,s,.03,.085,0xC9C5BB);rib(r,-.012,.012,.085,0xD8D4CA);for(const s of[-1,1]){wall(r,s*.485,.06,.1,0xB9BEC3);if(!lod)for(const u of[.17,.5,.83])box(r,u,s*.485,.012,0,.09,.012,0x8D949B)}
 if(shape=='line'&&modp(spot,7)==0&&lod<2){for(const s of[-.485,.485])box(r,.5,s,.022,0,.62,.022,0x8D949B);box(r,.5,0,.022,.6,.022,.99,0x8D949B);for(const s of[-.25,.25]){box(r,.5+(s>0?-.02:.02),s,.012,.5,.15,.34,0x2F5D9A);box(r,.5+(s>0?-.028:.028),s,.004,.6,.02,.22,0xF4F4F0);box(r,.5+(s>0?-.028:.028),s,.004,.55,.02,.16,0xF4F4F0)}}}
-else if(wi==3&&through&&t!=ONEWAY){const r=runs[0];rib(r,-.055,.055,.055,0x5F9457);for(const s of[-.055,.055])wall(r,s,.03,.055,0xD8D4CA);if(lod<2)for(const u of[.25,.75]){const p=r.at(u,0);sorte(m,x+.5+p[0],y+.05,z+.5+p[1],[6,7,8,14][modp(spot,4)],spot+(u*9|0))}}
+else if(wi==3&&through&&t!=ONEWAY){const r=runs[0];rib(r,-.055,.055,.055,wet?0xB7B2A8:0x5F9457);for(const s of[-.055,.055])wall(r,s,.03,.055,0xD8D4CA);if(lod<2&&!wet)for(const u of[.25,.75]){const p=r.at(u,0);sorte(m,x+.5+p[0],y+.05,z+.5+p[1],[6,7,8,14][modp(spot,4)],spot+(u*9|0))}}
 if(!lod&&!dense&&shape=='cross'&&ln)for(const d of L){const r=arm(d,hw),q=next(i,d,S),busy=q>=0&&linksAt(q,S).length>2,A=(a,b,s0,s1,c)=>{const u=v=>(v-hw)/(.5-hw);rib(r,s0,s1,M,c,u(a),u(b))},room=.5-hw;if(room<.1)continue;
 const zebra=!busy&&(light||n==3&&d%2!=major&&modp(spot,3)==0);
 if(zebra){const k=Math.round(w/.075);for(let j=0;j<k;j++){const s=-hw+w*(j+.5)/k;A(hw+.035,Math.min(.46,hw+.12),s-.019,s+.019,0xF2F2F2)}}
@@ -813,7 +814,7 @@ if(light&&!wet&&!bz)for(const d of L){const r=arm(d,hw),p=[DX[d]*(Math.min(.44,h
 // Ausstattung am Straßenrand
 const so=hw+gw*.62;if(lod<2&&wi<3&&(through||shape=='end'))for(const r of runs)for(const s of[-1,1]){const X=sp.x;
 if(X=='rail'){wall(r,s*so,.07,.11,0xB9BEC3);if(!lod)for(const u of[.17,.5,.83])box(r,u,s*so,.012,0,.09,.012,0x8D949B)}
-else if(X=='tree'){for(const u of[.25,.75]){const p=r.at(u,s*Math.min(.4,hw+.045));sorte(m,x+.5+p[0],y+.02,z+.5+p[1],[6,8,9,7][modp(spot,4)],spot+(u*8|0))}}
+else if(X=='tree'){if(!wet)for(const u of[.25,.75]){const p=r.at(u,s*Math.min(.4,hw+.045));sorte(m,x+.5+p[0],y+.02,z+.5+p[1],[6,8,9,7][modp(spot,4)],spot+(u*8|0))}}
 else if(X=='race'){for(let k=0;k<8;k++)rib(r,s*(hw+.035)-.03,s*(hw+.035)+.03,.036,k&1?0xF4F1EA:0xD0302A,k/8,(k+1)/8)}
 else if(X=='bus'){rib(r,s>0?hw-.15:-hw,s>0?hw:-hw+.15,.0348,0xA23B35)}
 else if(X=='bike'&&sp.b!=0x2F8F5B){rib(r,s>0?hw-.095:-hw,s>0?hw:-hw+.095,.0348,0xB0483C)}
@@ -841,9 +842,15 @@ if(wet){for(const r of runs)for(const s of[-1,1]){const e=s*(hw+gw);wall(r,e,-.0
 if(sloped){const P=m.p.splice(from),K=m.c.splice(from),lim=lod?.3:.16,split=(s,k)=>{const l=s.map((p,j)=>Math.hypot(p[0]-s[(j+1)%3][0],p[2]-s[(j+1)%3][2])),j=l.indexOf(Math.max(...l));if(l[j]>lim){const p=s[j],q=s[(j+1)%3],r=s[(j+2)%3],c=p.map((v,e)=>(v+q[e])/2);split([p,c,r],k);split([c,q,r],k);return}
 for(let j=0;j<3;j++){const v=s[j];m.p.push(v[0],v[1]+roadLift(i,S,clamp(v[0]-x-.5,-.5,.5),clamp(v[2]-z-.5,-.5,.5)),v[2]);m.c.push(...k.slice(j*3,j*3+3))}};
 for(let k=0;k<P.length;k+=9)split([0,3,6].map(j=>P.slice(k+j,k+j+3)),K.slice(k,k+9))}
-if(wet){m.tube(x+.5,z+.5,-.2,y+.02,.07,.06,0x9C998F,8);if(sw||1)m.box(x+.5-hw*.7,y-.06,z+.5-hw*.7,w*.7,.05,w*.7,0x8F8C85)}
+if(wet){m.tube(x+.5,z+.5,-.3,y-.05,.085,.065,0x9C998F,8);m.tube(x+.5,z+.5,-.3,.03,.13,.12,0x8A877E,8);
+if(shape=='line'&&S===C&&lod<2){const d=L[0]%2,A=(u,h,s)=>d?[x+.5+s,y+h,z+.5+u]:[x+.5+u,y+h,z+.5+s],deck=u=>{const q=i+Math.round(u)*(d?S.n:1);return q>=0&&q<S.n*S.n&&road(S.type[q])?base(q)-y:-9},wide=wi>=2,pos=d?z-S.off:x-S.off,e=hw+gw*.7;
+if(wide&&modp(pos,4)==0&&y>.32){// Schrägseilbrücke
+const P=0xD8DCE0;for(const s of[-e,e]){m.beam(A(0,-y-.3,s),A(0,.95,s),.03,P);for(const u of[-1.8,-1.2,-.6,.6,1.2,1.8]){const k=deck(u);if(k>-3)m.beam(A(0,.95-Math.abs(u)*.12,s),A(u,k+.05,s),.0045,0xAEB6BD)}}for(const h of[.52,.9])m.beam(A(0,h,-e),A(0,h,e),.022,P)}
+else if(!wide){// Stahlfachwerk am Rand
+const c=modp(spot,1)==0?0x4F6B5A:0x6B4A3A;for(const s of[-e,e]){m.beam(A(-.5,.2+(deck(-1)>-3?deck(-1)/2:0),s),A(.5,.2+(deck(1)>-3?deck(1)/2:0),s),.01,c);if(!lod)for(const k of[-.5,0]){m.beam(A(k,.03,s),A(k+.25,.2,s),.006,c);m.beam(A(k+.25,.2,s),A(k+.5,.03,s),.006,c)}}}}
+if(!dg)m.box(x+.5-hw*.6,y-.22,z+.5-hw*.6,w*.6,.09,w*.6,0x8F8C85)}
 else if(S!==C){const k=sloped?8:1;for(let d=0;d<4;d++)for(let j=0;j<k;j++){const at=u=>[DX[d]*.5-DY[d]*(u-.5),DY[d]*.5+DX[d]*(u-.5)],a=at(j/k),b=at((j+1)/k),ya=y+roadLift(i,S,a[0],a[1]),yb=y+roadLift(i,S,b[0],b[1]);m.quad(y>2?0x6F6862:0x8A6A48,x+.5+a[0],-.2,z+.5+a[1],x+.5+b[0],-.2,z+.5+b[1],x+.5+b[0],yb,z+.5+b[1],x+.5+a[0],ya,z+.5+a[1])}}}
-const busStop=(i,S=C)=>{const sf=S.wid[i]>>2,h=spotOf(i%S.n-S.off,(i/S.n|0)-S.off);if(S.bau&&S.bau[i]||S.type[i]!=ROAD&&S.type[i]!=MAIN||(S.wid[i]&3)==3||!RS[sf%RS.length].s||modp(h,sf==6?3:9)!=(sf==6?0:4))return false;const L=linksAt(i,S);return L.length==2&&L[1]-L[0]==2};
+const busStop=(i,S=C)=>{if(S.wet[i])return false;const sf=S.wid[i]>>2,h=spotOf(i%S.n-S.off,(i/S.n|0)-S.off);if(S.bau&&S.bau[i]||S.type[i]!=ROAD&&S.type[i]!=MAIN||(S.wid[i]&3)==3||!RS[sf%RS.length].s||modp(h,sf==6?3:9)!=(sf==6?0:4))return false;const L=linksAt(i,S);return L.length==2&&L[1]-L[0]==2};
 // Zusammenhängender Straßenzug zwischen zwei Kreuzungen
 function roadRun(i,lim=40){const run=[i],seen=new Set(run);if(linksAt(i).length>2)return run;for(let k=0;k<run.length&&run.length<lim;k++)for(const d of linksAt(run[k])){const q=next(run[k],d);if(!seen.has(q)&&linksAt(q).length<3&&(C.type[q]==ROAD||C.type[q]==MAIN)){seen.add(q);run.push(q)}}return run}
 // Belag passend zum Gebiet, einheitlich für den ganzen Straßenzug
@@ -907,10 +914,10 @@ const edgeDir=i=>{const x=i%C.n,z=i/C.n|0;return x==C.n-1?0:z==C.n-1?1:x==0?2:z=
 let autoHwy=true,edgeCache=[],edgeVer='',parked=[],guestCount=0,guestT=0,arrivals=0;
 function hwyEdges(all){const k=roadVer+'|'+C.n+'|'+C.off+'|'+C.seed;if(edgeVer!==k){edgeVer=k;edgeCache=[];const n=C.n;for(let q=0;q<n;q++)for(const i of new Set([q,(n-1)*n+q,q*n,q*n+n-1]))if(isHwy(i))edgeCache.push(i)}return all?edgeCache:edgeCache.filter(i=>!C.bau[i])}
 // Wächst die Karte, laufen Autobahnen am Rand bis zum neuen Rand weiter
-function extendHwy(list,by){for(const[i,d]of list){let j=i,h=C.h[i];for(let k=0;k<by;k++){const q=next(j,d);if(q<0)break;h+=clamp((C.wet[q]?.2:C.hr[q])-h,-.22,.22);C.type[q]=MAIN;C.lvl[q]=C.lvl[i];C.wid[q]=C.wid[i];C.vr[q]=0;C.mix[q]=0;C.bau[q]=0;if(!C.wet[q]){C.h[q]=Math.max(.2,h);C.ter[q]=1}j=q}}roadVer++}
+function extendHwy(list,by){for(const[i,d]of list){const run=[i];let j=i,h=base(i);for(let k=0;k<by;k++){const q=next(j,d);if(q<0)break;h+=clamp((C.wet[q]?.2:C.hr[q])-h,-.22,.22);C.type[q]=MAIN;C.lvl[q]=C.lvl[i];C.wid[q]=C.wid[i];C.vr[q]=0;C.mix[q]=0;C.bau[q]=0;if(!C.wet[q]){C.h[q]=Math.max(.2,h);C.ter[q]=1}j=q;run.push(q)}deckBridges(run,new Set([i]))}roadVer++}
 // Kürzeste gerade Trasse vom Straßennetz zum Kartenrand; Raststätte und Parkplatz auf halber Strecke
 function buildHighway(net,acc){const n=C.n;let best=null,bs=1e9;for(const i of net){if(jinfo(i).circ||C.bau[i])continue;const main=C.type[i]==MAIN;for(let d=0;d<4;d++){let q=next(i,d),s=main?0:6,p=[];while(q>=0){if(road(C.type[q])||!(free(q)||C.wet[q]&&C.type[q]==GRASS)||windBuffer(q)&&!C.wet[q]||around(q).some(m=>road(C.type[m])&&m!==i&&!p.includes(m))){p=null;break}s+=1+(C.wet[q]?1.5:0)+Math.max(0,naturalH(q)-.8)*.8;p.push(q);q=next(q,d);if(s>bs)break}if(p&&q<0&&p.length>3&&s<bs){bs=s;best=p}}}
-if(!best)return false;if(!devFundsUnlimited()&&moneyEnabled&&acc.money<best.length*D[MAIN][1])return false;gradePath(best);for(const i of best)if(put(i,MAIN,acc)){C.wid[i]=3+4*HWY;C.lvl[i]=100}
+if(!best)return false;if(!devFundsUnlimited()&&moneyEnabled&&acc.money<best.length*D[MAIN][1])return false;gradePath(best);for(const i of best)if(put(i,MAIN,acc)){C.wid[i]=3+4*HWY;C.lvl[i]=100}deckBridges(best);
 const mid=best[Math.floor(best.length*.55)],s=around(mid).filter(q=>free(q)&&!best.includes(q));if(s.length&&best.length>7){put(s[0],REST,acc);if(s[1]!==undefined&&best.length>14)put(s[1],PARKLOT,acc)}
 toast='Developing Zone baut eine Autobahn zum Kartenrand';return true}
 // Stellplätze: Parkplatz 10, Raststätte 7; Parkstreifen je Fahrtrichtung 2 pro Kachel
@@ -1046,7 +1053,7 @@ for(let k=0;k<=g;k++){const v=(o+s+k*st)*3,X=P[v],Y=P[v+1],Z=P[v+2],w=q<0?-.9:Ma
 for(let k=0;k<g;k++){const a=n+k*2;I.push(a,a+1,a+2,a+2,a+1,a+3)}}}
 const e=new THREE.BufferGeometry();e.setAttribute('position',new THREE.Float32BufferAttribute(P,3));e.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));e.setAttribute('color',new THREE.Float32BufferAttribute(K,3));e.setIndex(I);const m=new THREE.Mesh(e,groundMat);m.receiveShadow=true;return m}
 // Trasse glätten: höchstens etwa 0,3 Höhenunterschied je Kachel
-function gradePath(path){if(!path.length)return;const h=path.map(i=>C.h[i]),fix=j=>{const q=around(j).find(m=>road(C.type[m])&&!path.includes(m));return q===undefined?null:C.h[q]},a=fix(path[0]),b=fix(path[path.length-1]);
+function gradePath(path){if(!path.length)return;const h=path.map(i=>base(i)),fix=j=>{const q=around(j).find(m=>road(C.type[m])&&!path.includes(m));return q===undefined?null:C.h[q]},a=fix(path[0]),b=fix(path[path.length-1]);
 for(let r=0;r<path.length+6;r++)for(let k=0;k<h.length;k++){const l=k?h[k-1]:a??h[k],n=k<h.length-1?h[k+1]:b??h[k],mid=(l+n)/2;if(Math.abs(h[k]-l)>.3||Math.abs(h[k]-n)>.3)h[k]+=(mid-h[k])*.6}
 path.forEach((i,k)=>{if(!C.wet[i]&&Math.abs(h[k]-C.h[i])>.02){C.h[i]=Math.max(.2,h[k]);C.ter[i]=1;touch(i)}})}
 
@@ -1067,24 +1074,31 @@ let flatT=new Float32Array(0),planK=new Uint8Array(0),cityKey='',cityN=0,cityOff
 const cityOk=()=>cityN===C.n&&cityOff===C.off,heightNow=i=>fixedT(i)?C.h[i]:naturalH(i);
 const offLevel=i=>cityOk()&&flatT[i]===flatT[i]&&!C.wet[i]?flatT[i]-heightNow(i):0,steep=i=>cityOk()&&around(i).some(m=>Math.abs((flatT[m]===flatT[m]?flatT[m]:heightNow(m))-(flatT[i]===flatT[i]?flatT[i]:heightNow(i)))>.5&&!C.wet[m]&&!C.wet[i]),levelled=i=>Math.abs(offLevel(i))<.22&&!steep(i),planned=i=>cityOk()?planK[i]:0;
 const mod9=(v,k)=>((v%k)+k)%k;
+// Brücken: Fahrbahn steigt vom Ufer als flacher Bogen an; vorhandene Kreuzungen auf dem Wasser bleiben Fixpunkte
+function deckBridges(path,old=new Set()){const B=i=>C.wet[i]&&road(C.type[i])&&!old.has(i);let n=0;for(let a=0;a<path.length;a++){if(!B(path[a]))continue;let e=a;while(e+1<path.length&&B(path[e+1]))e++;const L=e-a+1,end=(k,q)=>{if(path[k]!==undefined)return base(path[k]);const m=around(q).find(m=>road(C.type[m])&&!path.includes(m));return m===undefined?.2:base(m)},p=end(a-1,path[a]),r=end(e+1,path[e]),H=L<2?.06:Math.min(.8,.1*L+.06);
+for(let k=a;k<=e;k++){const t=(k-a+1)/(L+1),i=path[k];C.h[i]=Math.max(.2,p+(r-p)*t+Math.sin(Math.PI*t)*H);C.ter[i]=1;touch(i)}n++;a=e}return n}
+// Breite des Gewässers entlang der Linie; beide Ufer müssen in der Zone liegen
+function waterSpan(i,dx,inZ,max){const n=C.n;let c=1;for(const s of[-1,1]){let q=i;while(true){const x=q%n+(dx?s:0),z=(q/n|0)+(dx?0:s);if(x<0||z<0||x>=n||z>=n)return 99;q=z*n+x;if(!inZ.has(q))return 99;if(!C.wet[q])break;if(++c>max)return 99}}return c}
 function*cityPlanG(V){const key=[districtRenderVersion,C.seed,C.n,C.off,diagAI].join('|');if(key===cityKey)return;const T=C.type,n=C.n,o=C.off,F=new Float32Array(n*n).fill(NaN),K=new Uint8Array(n*n);C.grid=C.grid||{};for(const id in C.grid)if(!V.has(+id))delete C.grid[id];const segs=new Map();
 for(const[id,P]of V){yield*flatPlanG(P,F);if(C.type!==T)return;segs.set(id,yield*gridPlanG(id,P,K));if(C.type!==T)return}
+// Unter geplanten Straßen werden die Wellen etwas geglättet, daneben bleiben sie stehen
+{const G=F.slice();let c=0;for(let i=0;i<n*n;i++){if(!(++c&4095)){yield;if(C.type!==T)return}if(!K[i]||F[i]!==F[i])continue;let s=F[i]*2,w=2;for(const m of around(i))if(F[m]===F[m]){s+=F[m];w++}G[i]=s/w}F.set(G)}
 flatT=F;planK=K;cityN=n;cityOff=o;roadSegs.clear();for(const[a,b]of segs)roadSegs.set(a,b);cityKey=key}
 // Zielfläche: stark geglättetes Gelände, sanfte Neigung, Übergang zum Umland am Zonenrand und zu Windparks
 function*flatPlanG(P,F){const T=C.type,n=C.n;let x0=n,z0=n,x1=0,z1=0;const L=[];for(const p of P){const x=p[0]+C.off,z=p[1]+C.off;if(x<0||z<0||x>=n||z>=n)continue;L.push(z*n+x);x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z)}if(L.length<9)return;
 x0=Math.max(0,x0-4);z0=Math.max(0,z0-4);x1=Math.min(n-1,x1+4);z1=Math.min(n-1,z1+4);const w=x1-x0+1,h=z1-z0+1,A=new Float32Array(w*h),B=new Float32Array(w*h),at=i=>((i/n|0)-z0)*w+i%n-x0;
 for(let z=0;z<h;z++)for(let x=0;x<w;x++){const i=(z+z0)*n+x+x0;A[z*w+x]=C.wet[i]?.2:C.hr[i]}for(const i of L)if(districtOf(i)!=='wind')B[at(i)]=1;
 const blur=function*(M,r){const Q=new Float32Array(w*h);for(let pass=0;pass<2;pass++){for(let z=0;z<h;z++){if(!(z&15)){yield;if(C.type!==T)return}let s=0,c=0;for(let x=-r;x<w;x++){if(x+r<w){s+=M[z*w+x+r];c++}if(x-r-1>=0){s-=M[z*w+x-r-1];c--}if(x>=0)Q[z*w+x]=s/c}}for(let x=0;x<w;x++){if(!(x&15)){yield;if(C.type!==T)return}let s=0,c=0;for(let z=-r;z<h;z++){if(z+r<h){s+=Q[(z+r)*w+x];c++}if(z-r-1>=0){s-=Q[(z-r-1)*w+x];c--}if(z>=0)M[z*w+x]=s/c}}}};
-yield*blur(A,7);if(C.type!==T)return;yield*blur(B,3);if(C.type!==T)return;for(const i of L){if(C.wet[i])continue;const j=at(i),k=nice(.5,.97,B[j]),f=clamp(.24+(A[j]-.2)*.22,.22,1.1);F[i]=C.hr[i]*(1-k)+f*k}}
+yield*blur(A,7);if(C.type!==T)return;yield*blur(B,3);if(C.type!==T)return;for(const i of L){if(C.wet[i])continue;const j=at(i),k=nice(.5,.97,B[j]),f=Math.max(.21,clamp(.26+(A[j]-.2)*.22,.24,1.1)+(noise(i,5.5,4100)-.45)*.34+(noise(i,2.6,4200)-.5)*.16);F[i]=C.hr[i]*(1-k)+f*k}}
 function*gridPlanG(id,P,K){const T=C.type,n=C.n,o=C.off,inZ=new Set();let mx=0,mz=0;for(const p of P){const x=p[0]+o,z=p[1]+o;if(x>=0&&z>=0&&x<n&&z<n){inZ.add(z*n+x);mx+=p[0];mz+=p[1]}}if(!inZ.size)return[];mx=Math.round(mx/P.length);mz=Math.round(mz/P.length);
 // Raster an vorhandenen Straßen ausrichten; danach bleibt es für diese Zone fest
 let g=C.grid[id];if(!g){let best=-1;g=[mx,mz];const old=[...inZ].filter(i=>road(T[i]));if(old.length>3)for(let a=0;a<9;a++)for(let b=0;b<9;b++){let s=0;for(const i of old){if(mod9(i%n-o-mx-a+4,9)==0)s++;if(mod9((i/n|0)-o-mz-b+4,9)==0)s++}if(s>best){best=s;g=[mx+a-4,mz+b-4]}}C.grid[id]=g}
 yield;if(C.type!==T)return[];const S=new Map(),big=inZ.size>=300,dg=(a,b)=>diagAI&&big&&lat(a,b,3100+id)<.42;
 const kind=i=>{const X=i%n-o-g[0],Z=(i/n|0)-o-g[1],a=mod9(X,18),b=mod9(Z,18),d=districtOf(i);if(d==='wind')return 0;const sa=Math.floor(X/18),sb=Math.floor(Z/18),sup=dg(sa,sb);
 if(a&&b&&sup){const u=mod9(lat(sa,sb,3200+id)<.5?a-b:a+b,4);return u<2?4:0}
-const on=a%9==0&&!(sup&&a)||b%9==0&&!(sup&&b);if(on){const main=X==0||Z==0;return C.wet[i]?(main?1:0):main?1:2}
+const on=a%9==0&&!(sup&&a)||b%9==0&&!(sup&&b);if(on){const main=X==0||Z==0;if(C.wet[i]){const V=a%9==0&&!(sup&&a),W=b%9==0&&!(sup&&b),lim=main?24:10;if(!(V&&waterSpan(i,false,inZ,lim)<=lim||W&&waterSpan(i,true,inZ,lim)<=lim))return 0}return main?1:2}
 if(C.wet[i]||d==='green')return 0;return(lat(Math.floor(X/9),Math.floor(Z/9),3300+id)<.5?mod9(Z,9):mod9(X,9))%3==0?3:0};
-let c=0;for(const i of inZ){if(!(++c&511)){yield;if(C.type!==T)return[]}const k=kind(i);if(k&&(free(i)||road(T[i])||C.wet[i]&&k==1))S.set(i,k)}
+let c=0;for(const i of inZ){if(!(++c&511)){yield;if(C.type!==T)return[]}const k=kind(i);if(k&&(free(i)||road(T[i])||C.wet[i]&&T[i]==GRASS))S.set(i,k)}
 // Diagonalen sauber an die Querstraßen anschließen: nur die Kachel behalten, die gerade hineinläuft
 for(const[i,k]of[...S])if(k==4)for(let d=0;d<4;d++){const q=next(i,d),r=S.get(q);if(r&&r<4){const b=next(i,(d+2)%4);if(S.get(b)!=4){S.delete(i);break}let more=false;for(const e of[(d+1)%4,(d+3)%4]){const w=S.get(next(i,e));if(w&&w<4)more=true}if(more){S.delete(i);break}}}
 const deg=i=>around(i).reduce((s,m)=>s+(S.has(m)||road(T[m])?1:0),0);
@@ -1105,19 +1119,20 @@ const net=new Set(roads);let best=null,bs=1e9;for(const g of segs){let open=0,ok
 let s=[0,0,5,9,7][g.k]+g.d*.55+Math.random()*4;if(want){const m=g.c[g.c.length>>1];if(around(m).some(q=>want(q)))s-=6}if(s<bs){bs=s;best=g}}
 if(!best)return false;const m=best.c[best.c.length>>1],main=best.k==1,look=main?2:best.k==2?1+4*[0,0,13,6,15][modp(spotOf(m%C.n-C.off,m/C.n|0),5)]:1+4*lookFor(m);
 for(const i of best.c){if(road(T[i])){continue}const L=around(i).filter(q=>planned(q)).length,ks=around(i).map(q=>planned(q)),x=L>3&&ks.filter(k=>k==1).length>=2&&ks.some(k=>k==2||k==1);const t=x&&!C.wet[i]?(lat(i%C.n-C.off,(i/C.n|0)-C.off,3400)<.7?LIGHT:CIRCLE):main?MAIN:ROAD;if(put(i,t,acc)){C.wid[i]=t==CIRCLE?2:look;C.vr[i]=best.k==4?4:0;C.lvl[i]=main?70:best.k==3?30:50}}
+const br=deckBridges(best.c,net);if(br){toast='Developing Zone baut eine Brücke';return true}
 toast=['','Developing Zone baut eine Hauptstraße','Developing Zone baut eine Sammelstraße','Developing Zone erschließt eine Seitenstraße','Developing Zone baut eine diagonale Straße'][best.k];return true}
 /* ---------- Erdarbeiten: Großmaschinen ebnen das Baugebiet ein ---------- */
 let earthScan=0,earthT=null;
 function earthTick(dt,m){const k=dt*(speed==3?2.5:1),n=C.n;if(earthT!==C.type){earthT=C.type;earth=[];earthLeft.clear();earthScan=0}if(!cityOk()){return}
-if((earthScan-=k)<=0){earthScan=2.5;earthLeft.clear();for(const[id,P]of villages()){const g=C.grid?.[id]||[0,0],L=[];for(const p of P){const x=p[0]+C.off,z=p[1]+C.off;if(x<0||z<0||x>=n||z>=n)continue;const i=z*n+x;if(Math.abs(offLevel(i))>.12)L.push(i)}if(L.length)earthLeft.set(id,{L,g});
+if((earthScan-=k)<=0){earthScan=2.5;earthLeft.clear();for(const[id,P]of villages()){const g=C.grid?.[id]||[0,0],L=[];for(const p of P){const x=p[0]+C.off,z=p[1]+C.off;if(x<0||z<0||x>=n||z>=n)continue;const i=z*n+x,d=Math.abs(offLevel(i));if(d>(fixedT(i)?.4:.14))L.push(i)}if(L.length)earthLeft.set(id,{L,g});
 const have=earth.filter(e=>e.id===id&&!e.out),need=L.length?clamp(Math.ceil(L.length/45),2,9):0;for(let q=have.length;q<need;q++){const s=roads.length?roads[rand(roads.length)]:L[rand(L.length)];earth.push({id,kind:q%3,x:s%n-C.off+.5,z:(s/n|0)-C.off+.5,a:0,t:0,work:0,seed:Math.random()*9})}if(have.length>need+2)have[have.length-1].out=6}}
 earth=earth.filter(e=>{const W=earthLeft.get(e.id);if(!W&&!e.out)e.out=4;if(e.out&&(e.out-=k)<=0)return false;
 const goto=(X,Z,v)=>{const dx=X-e.x,dz=Z-e.z,d=Math.hypot(dx,dz);if(d<.15)return true;const s=Math.min(d,v*k);e.x+=dx/d*s;e.z+=dz/d*s;const w=Math.atan2(dz,dx);e.a+=Math.atan2(Math.sin(w-e.a),Math.cos(w-e.a))*Math.min(1,k*4);return false};e.busy=false;
 if(W&&!e.out){if(e.kind==2){// Muldenkipper pendelt zwischen Bagger und Zonenrand
 if(!e.to||goto(e.to[0],e.to[1],2.4)){e.full=!e.full;const b=earth.find(q=>q.id===e.id&&q.kind!=2);if(e.full&&b)e.to=[b.x+.9,b.z+.5];else{const a=Math.random()*6.28;e.to=[clamp(e.x+C.off+Math.cos(a)*7,2,n-2)-C.off,clamp(e.z+C.off+Math.sin(a)*7,2,n-2)-C.off];e.load=true}if(e.full)e.load=false}}
-else{const bad=e.job!==undefined&&Math.abs(offLevel(e.job))<.12;if(e.job===undefined||bad){let b=-1,bs=1e9;const L=W.L;for(let q=0;q<Math.min(L.length,160);q++){const i=L[L.length>160?rand(L.length):q];if(Math.abs(offLevel(i))<.12)continue;const x=i%n-C.off+.5,z=(i/n|0)-C.off+.5,s=Math.hypot(x-e.x,z-e.z)+Math.hypot(x-W.g[0],z-W.g[1])*.45+(earth.some(o=>o!==e&&o.job!==undefined&&Math.max(Math.abs(o.job%n-i%n),Math.abs((o.job/n|0)-(i/n|0)))<4)?9:0);if(s<bs){bs=s;b=i}}e.job=b<0?undefined:b}
+else{const bad=e.job!==undefined&&Math.abs(offLevel(e.job))<(fixedT(e.job)?.41:.14);if(e.job===undefined||bad){let b=-1,bs=1e9;const L=W.L;for(let q=0;q<Math.min(L.length,160);q++){const i=L[L.length>160?rand(L.length):q];if(Math.abs(offLevel(i))<(fixedT(i)?.41:.14))continue;const x=i%n-C.off+.5,z=(i/n|0)-C.off+.5,s=Math.hypot(x-e.x,z-e.z)+Math.hypot(x-W.g[0],z-W.g[1])*.45+(earth.some(o=>o!==e&&o.job!==undefined&&Math.max(Math.abs(o.job%n-i%n),Math.abs((o.job/n|0)-(i/n|0)))<4)?9:0);if(s<bs){bs=s;b=i}}e.job=b<0?undefined:b}
 if(e.job!==undefined){const x=e.job%n-C.off+.5,z=(e.job/n|0)-C.off+.5,near=Math.hypot(x-e.x,z-e.z)<1.1;if(near||goto(x,z,1.8)){e.busy=true;if(e.kind==1){const q=time*.8+e.seed;goto(x+Math.cos(q)*.8,z+Math.sin(q*1.3)*.8,1.1)}
-if((e.work+=k)>.7){const step=.42*e.work;e.work=0;const X=e.job%n,Z=e.job/n|0;for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const xx=X+a,zz=Z+b;if(a*a+b*b>6||xx<0||zz<0||xx>=n||zz>=n)continue;const i=zz*n+xx,d=offLevel(i);if(Math.abs(d)<.02||flatT[i]!==flatT[i])continue;const h=heightNow(i),s=clamp(d,-step,step);C.h[i]=Math.max(.2,h+s);C.ter[i]=1;if(C.type[i]==FOREST&&Math.abs(d)>.12){C.type[i]=GRASS;C.mix[i]=0}if(C.type[i]==GRASS&&Math.abs(d)>.06)C.wear[i]=235;touch(i)}}}}}}
+if((e.work+=k)>.7){const step=.42*e.work;e.work=0;const X=e.job%n,Z=e.job/n|0;for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const xx=X+a,zz=Z+b;if(a*a+b*b>6||xx<0||zz<0||xx>=n||zz>=n)continue;const i=zz*n+xx,d=offLevel(i);if(Math.abs(d)<(fixedT(i)?.4:.03)||flatT[i]!==flatT[i])continue;const h=heightNow(i),s=clamp(d,-step,step);C.h[i]=Math.max(.2,h+s);C.ter[i]=1;if(C.type[i]==FOREST&&Math.abs(d)>.12){C.type[i]=GRASS;C.mix[i]=0}if(C.type[i]==GRASS&&Math.abs(d)>.06)C.wear[i]=235;touch(i)}}}}}}
 const X=e.x+C.off,Z=e.z+C.off;if(flat||Math.hypot(X-tx,Z-tz)>dist+10||dist>55)return true;const d=.35,ca=Math.cos(e.a),sa=Math.sin(e.a),y0=Math.max(0,surfaceY(X-ca*d,Z-sa*d)),y1=Math.max(0,surfaceY(X+ca*d,Z+sa*d));drawGiant(m,e,[X,(y0+y1)/2,Z,(y1-y0)/(2*d)]);return true})}
 function drawGiant(m,e,O){const Y=0xF2A81E,DK=0x26292E,B=(f,u,q,l,h,w,c)=>obox(m,O,e.a,f,u,q,l,h,w,c),bl=Math.sin(time*6+e.seed)>0?0xFFA020:0x8A5A10;
 if(e.kind==0){for(const q of[-.17,.17])B(0,0,q,.62,.13,.11,DK);const w=e.busy?time*1.1+e.seed:0,b=e.a+(e.busy?Math.sin(w*.5)*.8:0),A=(f,u,q,l,h,d,c)=>obox(m,[O[0],O[1],O[2]],b,f,u,q,l,h,d,c),P=(f,u)=>[O[0]+Math.cos(b)*f,O[1]+u,O[2]+Math.sin(b)*f],g=.5+.5*Math.sin(w);A(-.08,.14,0,.5,.17,.38,Y);A(-.28,.16,0,.12,.17,.38,0x3A3F47);A(.08,.31,-.1,.18,.15,.15,0x35546F);A(.08,.46,-.1,.2,.012,.17,Y);const E=P(.52,.72+g*.1),T=P(.86+g*.16,.2+g*.4);m.beam(P(.14,.26),E,.034,Y);m.beam(E,T,.026,Y);obox(m,[T[0],T[1]-.1,T[2]],b,.02,0,0,.17,.13,.2,0x55595F);if(e.busy&&g>.45)obox(m,[T[0],T[1]-.02,T[2]],b,.02,0,0,.13,.06,.16,0x7A5636);m.box(P(.08,0)[0]-.015,O[1]+.475,P(.08,0)[2]-.015,.03,.03,.03,bl)}
@@ -1458,7 +1473,7 @@ for(let f=0;f<2;f++)for(let l=0;l<3;l++)for(let g=0;g<2;g++)for(let t=0;t<3;t++)
 let x=x0,z=z0;const out=[a];for(const q of st){q?z+=s[1]:x+=s[0];out.push(z*n+x)}let sc=(l+t)*.4;for(let k=1;k<out.length-1;k++){if(road(C.type[out[k]])){sc+=2;continue}for(const m of around(out[k]))if(road(C.type[m])&&m!==out[k-1]&&m!==out[k+1])sc+=5}if(sc<bs){bs=sc;best=out}}return best}
 // Autobahn rastet am Kartenrand ein
 function snapEdge(i){const n=C.n,x=i%n,z=i/n|0,d=[n-1-x,n-1-z,x,z],k=d.indexOf(Math.min(...d));return d[k]>6?i:k==0?z*n+n-1:k==1?(n-1)*n+x:k==2?z*n:x}
-function diagBuild(){const hw=hwyTool();const L=diagLine;diagLine=[];diagFrom=-1;if(!L.length||!sel)return;U=null;rec(()=>{for(const i of L){build(i,sel.t,0);if(C.type[i]==ROAD||C.type[i]==MAIN){C.vr[i]|=4;if(hw){C.type[i]=MAIN;C.wid[i]=3+4*HWY;C.lvl[i]=100}touch(i)}}if(hw)roadVer++},L);if(hw)toast=L.some(i=>edgeDir(i)>=0)?'Autobahn mit Anschluss an den Kartenrand geplant':'Tipp: Bis zum Kartenrand ziehen, dann kommt Verkehr von außerhalb'}
+function diagBuild(){const hw=hwyTool();const L=diagLine;diagLine=[];diagFrom=-1;if(!L.length||!sel)return;U=null;rec(()=>{for(const i of L){build(i,sel.t,0);if(C.type[i]==ROAD||C.type[i]==MAIN){C.vr[i]|=4;if(hw){C.type[i]=MAIN;C.wid[i]=3+4*HWY;C.lvl[i]=100}touch(i)}}deckBridges(L);if(hw)roadVer++},L);if(hw)toast=L.some(i=>edgeDir(i)>=0)?'Autobahn mit Anschluss an den Kartenrand geplant':'Tipp: Bis zum Kartenrand ziehen, dann kommt Verkehr von außerhalb'}
 function diagPreview(m){if(!diagLine.length)return;const ok=i=>road(C.type[i])||free(i)||C.wet[i];for(const i of diagLine){const x=i%C.n,z=i/C.n|0,Y=(a,b)=>Math.max(0,surfaceY(x+a,z+b))+.07;m.quad(ok(i)?0xF2CC8F:0xE0433A,x+.12,Y(.12,.12),z+.12,x+.88,Y(.88,.12),z+.12,x+.88,Y(.88,.88),z+.88,x+.12,Y(.12,.88),z+.88)}}
 let size=3,mode=0,level=.2;const trees=new Set([0,6]),done=new Set(),MODES=['Anheben','Senken','Ebnen','Glätten','Wasser','Land'];
 function brush(i){const n=C.n,a=i%n,b=i/n|0,R=(size-1)/2,q=Math.ceil(R);let mask=0,zoneChanged=false;const manualRemove=[],wipe=new Set();trees.forEach(k=>mask|=1<<k);
