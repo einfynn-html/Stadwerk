@@ -41,7 +41,7 @@ const rand=n=>Math.random()*n|0,clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function rng(s){return()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
 
 /* ---------- Stadt ---------- */
-let C={},changed=new Set(),dirty=true,ST=null,recalc=false,showDev=true,devM=null,ortM=null,devKey='',devRef=null,ortRef=null,devVer=0,devTileCache=new Set(),devTileCacheVer=-1,ortTileCache=new Set(),ortTileCacheVer=-1,roadVer=0,roadCacheVer=-1,roadNetworkCache=null,villageCacheVer=-1,villageCache=new Map(),villageCenterCache=new Map(),villageIncomeCache=new Map();
+let startHwy=true,C={},changed=new Set(),dirty=true,ST=null,recalc=false,showDev=true,devM=null,ortM=null,devKey='',devRef=null,ortRef=null,devVer=0,devTileCache=new Set(),devTileCacheVer=-1,ortTileCache=new Set(),ortTileCacheVer=-1,roadVer=0,roadCacheVer=-1,roadNetworkCache=null,villageCacheVer=-1,villageCache=new Map(),villageCenterCache=new Map(),villageIncomeCache=new Map();
 // Sichtbare, zusammenhängende Stadtgebiete der Development Zones.
 let districtPlanKey='',districtOwnerByTile=new Int32Array(0),districtTypeByTile=new Uint8Array(0),districtN=0,districtOff=0,districtAreas=[],districtRenderVersion=0,planVer=0;
 function run(g){let r;while(!(r=g.next()).done);return r.value}
@@ -67,7 +67,7 @@ const natural=i=>!C.wet[i]&&noise(i,9,3)>.62?FOREST:GRASS;
 function gen(n,seed,off){Object.assign(C,{n,seed,off});devVer++;devTileCacheVer=ortTileCacheVer=-1;roadVer++;roadCacheVer=-1;villageCacheVer=-1;villageIncomeCache.clear();for(const k of['type','lvl','vr','wid','wet','pow','ter','bau','reno','wear'])C[k]=new Uint8Array(n*n);C.mix=new Uint32Array(n*n);C.h=new Float32Array(n*n);C.hr=new Float32Array(n*n);
 for(let i=0;i<n*n;i++){const v=noise(i,12,0)*.75+noise(i,4,1)*.25;C.wet[i]=v<.31||Math.abs(noise(i,28,2)-.5)<.018;C.h[i]=C.wet[i]?0:Math.floor(Math.max(0,v-.48)**1.5*60)/4+.2;C.hr[i]=.2+Math.max(0,Math.max(0,v-.48)**1.5*15-.12);C.type[i]=natural(i)}
 dirty=true;cars=[];ST=null}
-function create(size,seed){Object.assign(C,{money:30000,day:0,tax:10,dev:[],ort:[],vil:{},purse:{},plan:{},grid:{},renew:{}});gen(clamp(size,16,1024),seed,0)}
+function create(size,seed){Object.assign(C,{money:30000,day:0,tax:10,dev:[],ort:[],vil:{},purse:{},plan:{},grid:{},renew:{}});gen(clamp(size,16,1024),seed,0);C.redo={};edgeVer='';if(startHwy)startHighway()}
 function grow(by){const o={...C},m=C.n,kc=cars,he=hwyEdges(true).map(i=>[((i/m|0)+by)*(m+2*by)+i%m+by,edgeDir(i)]),kp=parked;gen(m+2*by,C.seed,C.off+by);for(let i=0;i<m*m;i++){const j=((i/m|0)+by)*C.n+i%m+by;for(const k of['type','lvl','vr','wid','pow','ter','mix','bau','reno','wear'])C[k][j]=o[k][i];if(o.ter[i]){C.h[j]=o.h[i];C.wet[j]=o.wet[i]}}
 {const T=[...roadTodo];roadTodo.clear();for(const[i,w]of T)roadTodo.set(((i/m|0)+by)*C.n+i%m+by,w)}walkers=[];if(he.length)extendHwy(he,by);
 const mv=i=>((i/m|0)+by)*C.n+i%m+by;kerbSeen=new Map([...kerbSeen].map(([i,v])=>[mv(i),v]));const mvB=B=>B&&{...B,i:B.edge?-1:mv(B.i),b:B.b>=0?mv(B.b):B.b};parked=kp.map(p=>({...p,i:mv(p.i),b:p.b>=0?mv(p.b):-1,kerb:p.kerb===undefined?undefined:mv(p.kerb),edge:p.edge===undefined?undefined:-2,next:p.next?.edge?undefined:mvB(p.next)}));blastStop.clear();holds.clear();cars=kc.map(c=>{c.r=c.r.map(mv);c.i=mv(c.i);if(c.from>=0)c.from=mv(c.from);if(c.to>=0)c.to=mv(c.to);if(c.kerb!==undefined)c.kerb=mv(c.kerb);if(c.fpos)c.fpos=[c.fpos[0]+by,c.fpos[1]+by,c.fpos[2]];if(c.via)c.via=mvB(c.via);if(c.edge!==undefined)c.edge=-2;c.enterD=-1;c.x+=by;c.z+=by;c.hs=new Set();return c})}
@@ -174,11 +174,11 @@ function*roadNetworksG(T){if(roadCacheVer===roadVer&&roadNetworkCache)return roa
 // Development Zones verändern ihr Straßennetz auch ohne neue Nachfrage: Nebenstraßen wachsen,
 // Straßenbeläge werden erneuert und zentrale Abschnitte gelegentlich auf- oder zurückgestuft.
 function evolveRoadPlan(S,roads,acc){const local=[...roads].filter(i=>S.has(i)&&road(C.type[i]));if(local.length<2)return false;
-const core=local.filter(i=>(C.type[i]===ROAD||C.type[i]===MAIN)&&around(i).filter(m=>road(C.type[m])).length>=2);
+const core=local.filter(i=>(C.type[i]===ROAD||C.type[i]===MAIN)&&!isHwy(i)&&around(i).filter(m=>road(C.type[m])).length>=2);
 const action=rand(5);
 if(action<=1&&core.length){const i=core[rand(core.length)],fee=4;if(!devFundsUnlimited()&&acc.money<fee)return false;
 if(!devFundsUnlimited())acc.money-=fee;paveRun(roadRun(i),0,(C.wid[i]&3)+4*lookFor(i));toast='Developing Zone hat einen Straßenzug erneuert';return true}
-if(action===2){const big=local.filter(i=>(C.type[i]==ROAD||C.type[i]==MAIN)&&linksAt(i).length>2&&!blocky(i)&&around(i).every(q=>!road(C.type[q])||linksAt(q).length<3)),i=big[rand(big.length)];
+if(action===2){const big=local.filter(i=>(C.type[i]==ROAD||C.type[i]==MAIN)&&!isHwy(i)&&!around(i).some(isHwy)&&linksAt(i).length>2&&!blocky(i)&&around(i).every(q=>!road(C.type[q])||linksAt(q).length<3)),i=big[rand(big.length)];
 if(i!==undefined&&rand(3)){const t=(linksAt(i).length>3||around(i).some(q=>C.type[q]==MAIN))&&rand(3)?LIGHT:CIRCLE,w=C.wid[i];if(put(i,t,acc)){C.wid[i]=w;roadVer++;toast=t==LIGHT?'Developing Zone hat eine Ampelkreuzung gebaut':'Developing Zone hat einen Kreisverkehr gebaut';return true}}
 }
 if(action>=3&&street(S,local,acc))return true;
@@ -295,7 +295,7 @@ if(greenTile(t))greenCount++;if(t==WIND)windTiles.push(i);if(t==SOLAR)solarCount
 if(!allowedAt(i,t)&&(zone(t)||t==SOLAR||t==PARK||t==WIND&&userOwned.has(districtOwnerByTile[i]))||zone(t)&&!C.bau[i]&&!C.pow[i]&&!C.lvl[i]&&!around(i).some(m=>!free(m)&&!C.wet[m]))odd.push(i);
 if(zone(t)){built.push(i);if(!C.lvl[i])open[catOf(t)]++;if(!C.pow[i]&&!C.bau[i])dark=i}}
 // Freie Bauplätze erst nach Erfassung aller Windräder prüfen.
-for(let j=0;j<L.length;j++){if(!(j&127)){yield;if(C.type!==T)return}const i=L[j];if(free(i)&&!planned(i)&&levelled(i)&&around(i).some(m=>road(T[m]))&&(!windTiles.length||!windBuffer(i)))lots.push(i)}
+for(let j=0;j<L.length;j++){if(!(j&127)){yield;if(C.type!==T)return}const i=L[j];if(free(i)&&!planned(i)&&levelled(i)&&!C.redo?.[wkey(i)]&&around(i).some(m=>road(T[m]))&&(!windTiles.length||!windBuffer(i)))lots.push(i)}
 const localIds=new Set();for(const i of roads){const id=roadComp.get(i);if(id!==undefined)localIds.add(id)}
 const main=nets[0],local=[...localIds].map(id=>nets[id]);
 // Zone hat noch keine Straße: mit begrenzter Zahl von Startfeldern an das größte Netz anschließen.
@@ -372,8 +372,8 @@ if(!placementIssue(i,t)&&rich(t)){if(!cityOk()&&gradeZoneSite(i,S))toast='Develo
 const store={get:k=>{try{return localStorage.getItem('sw3d_'+k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem('sw3d_'+k,v);return true}catch(e){return false}}};
 function save(s){run(saveG(s))}
 function*saveG(s){const T=C.type,cells=[];for(let i=0;i<T.length;i++){if(!(i&1023)){yield;if(C.type!==T)return}const t=T[i];if(t!=natural(i)||C.mix[i])cells.push([i,t,C.lvl[i],C.vr[i],C.wid[i],C.mix[i],C.bau[i],C.wear[i],C.reno[i]])}const ter=[];C.ter.forEach((e,i)=>{if(e)ter.push([i,C.h[i],C.wet[i]])});
-if(!store.set('s'+s,JSON.stringify({ver:2,rv:1,dev:C.dev,ort:C.ort||[],vil:C.vil,purse:C.purse,plan:C.plan,grid:C.grid,renew:C.renew,n:C.n,seed:C.seed,money:C.money,day:C.day,tax:C.tax,off:C.off,cells,ter})))toast='Speichern nicht möglich';store.set('slot',s)}
-function load(s){try{const o=JSON.parse(store.get('s'+s));if(!o)return false;gen(o.n,o.seed,o.off);Object.assign(C,{money:o.money,day:o.day,tax:o.tax,dev:o.dev||[],ort:o.ort||[],vil:o.vil||{},purse:o.purse||{},plan:o.plan||{},grid:o.grid||{},renew:o.renew||{}});
+if(!store.set('s'+s,JSON.stringify({ver:2,rv:1,dev:C.dev,ort:C.ort||[],vil:C.vil,purse:C.purse,plan:C.plan,grid:C.grid,redo:C.redo,renew:C.renew,n:C.n,seed:C.seed,money:C.money,day:C.day,tax:C.tax,off:C.off,cells,ter})))toast='Speichern nicht möglich';store.set('slot',s)}
+function load(s){try{const o=JSON.parse(store.get('s'+s));if(!o)return false;gen(o.n,o.seed,o.off);Object.assign(C,{money:o.money,day:o.day,tax:o.tax,dev:o.dev||[],ort:o.ort||[],vil:o.vil||{},purse:o.purse||{},plan:o.plan||{},grid:o.grid||{},redo:o.redo||{},renew:o.renew||{}});
 for(const[i,h,w]of o.ter||[]){C.h[i]=h;C.wet[i]=w;C.ter[i]=1;C.type[i]=GRASS}
 for(const[i,t,l,v,w,x,bz,wr,rn]of o.cells){C.bau[i]=bz||0;C.wear[i]=wr??(t==GRASS||t==FOREST?0:rand(110));C.reno[i]=rn||0;C.mix[i]=x||0;C.type[i]=t;C.lvl[i]=l;C.vr[i]=v;C.wid[i]=w;if(t==WIND&&o.ver!=2){const u=v%18;C.vr[i]=(u/3|0)*8+[1,3,5][u%3]}}if(!o.rv)mendRoads();power();return true}catch(e){return false}}
 
@@ -857,7 +857,7 @@ function roadRun(i,lim=40){const run=[i],seen=new Set(run);if(linksAt(i).length>
 const AI_LOOK={residential:[0,0,1,13,13,5,10,15,7,26],downtown:[0,6,14,6,13,9,15],mixed:[0,0,5,7,3,15],commercial:[0,6,15,1],industry:[2,0,30,23,2],green:[4,22,17,16],wind:[8,4]};
 const lookFor=i=>{const l=AI_LOOK[districtOf(i)];return l[rand(l.length)]};
 // Umgestaltung läuft als Straßenbaustelle, Kachel für Kachel; direct nur beim Laden
-function paveRun(run,t,w,direct){for(const i of run){if(!road(C.type[i])||C.bau[i])continue;if(!direct){roadTodo.set(i,[t,w]);continue}if(t&&(C.type[i]==ROAD||C.type[i]==MAIN))C.type[i]=t;C.wid[i]=w;touch(i)}}
+function paveRun(run,t,w,direct){for(const i of run){if(isHwy(i)||!road(C.type[i])||C.bau[i])continue;if(!direct){roadTodo.set(i,[t,w]);continue}if(t&&(C.type[i]==ROAD||C.type[i]==MAIN))C.type[i]=t;C.wid[i]=w;touch(i)}}
 // Frühere Versionen haben einzelne Kacheln umgestaltet: Flickenteppich in Developing Zones einmalig bereinigen
 function mendRoads(){const seen=new Set();for(const[x,y]of C.dev||[]){const i=(y+C.off)*C.n+x+C.off;if(i<0||i>=C.type.length||seen.has(i)||C.type[i]!=ROAD&&C.type[i]!=MAIN||C.mix[i]==WIND_PATH||linksAt(i).length>2)continue;const run=roadRun(i,200);let main=0;for(const q of run){seen.add(q);if(C.type[q]==MAIN)main++}const M=main*2>run.length;paveRun(run,M?MAIN:ROAD,M?2:1+4*lookFor(i),true)}}
 
@@ -913,8 +913,6 @@ const HWY=11,isHwy=i=>i>=0&&(C.type[i]==MAIN||C.type[i]==ROAD)&&C.wid[i]>>2==HWY
 const edgeDir=i=>{const x=i%C.n,z=i/C.n|0;return x==C.n-1?0:z==C.n-1?1:x==0?2:z==0?3:-1};
 let autoHwy=true,edgeCache=[],edgeVer='',parked=[],guestCount=0,guestT=0,arrivals=0;
 function hwyEdges(all){const k=roadVer+'|'+C.n+'|'+C.off+'|'+C.seed;if(edgeVer!==k){edgeVer=k;edgeCache=[];const n=C.n;for(let q=0;q<n;q++)for(const i of new Set([q,(n-1)*n+q,q*n,q*n+n-1]))if(isHwy(i))edgeCache.push(i)}return all?edgeCache:edgeCache.filter(i=>!C.bau[i])}
-// Wächst die Karte, laufen Autobahnen am Rand bis zum neuen Rand weiter
-function extendHwy(list,by){for(const[i,d]of list){const run=[i];let j=i,h=base(i);for(let k=0;k<by;k++){const q=next(j,d);if(q<0)break;h+=clamp((C.wet[q]?.2:C.hr[q])-h,-.22,.22);C.type[q]=MAIN;C.lvl[q]=C.lvl[i];C.wid[q]=C.wid[i];C.vr[q]=0;C.mix[q]=0;C.bau[q]=0;if(!C.wet[q]){C.h[q]=Math.max(.2,h);C.ter[q]=1}j=q;run.push(q)}deckBridges(run,new Set([i]))}roadVer++}
 // Kürzeste gerade Trasse vom Straßennetz zum Kartenrand; Raststätte und Parkplatz auf halber Strecke
 function buildHighway(net,acc){const n=C.n;let best=null,bs=1e9;for(const i of net){if(jinfo(i).circ||C.bau[i])continue;const main=C.type[i]==MAIN;for(let d=0;d<4;d++){let q=next(i,d),s=main?0:6,p=[];while(q>=0){if(road(C.type[q])||!(free(q)||C.wet[q]&&C.type[q]==GRASS)||windBuffer(q)&&!C.wet[q]||around(q).some(m=>road(C.type[m])&&m!==i&&!p.includes(m))){p=null;break}s+=1+(C.wet[q]?1.5:0)+Math.max(0,naturalH(q)-.8)*.8;p.push(q);q=next(q,d);if(s>bs)break}if(p&&q<0&&p.length>3&&s<bs){bs=s;best=p}}}
 if(!best)return false;if(!devFundsUnlimited()&&moneyEnabled&&acc.money<best.length*D[MAIN][1])return false;gradePath(best);for(const i of best)if(put(i,MAIN,acc)){C.wid[i]=3+4*HWY;C.lvl[i]=100}deckBridges(best);
@@ -1009,8 +1007,8 @@ else if(c.u>=c.P.len){const u=c.u-c.P.len,a=c.i,q=c.r[c.k+1];if(open(a,dirTo(a,q
 if(!road(C.type[c.i])){leave(c);return false}
 const p=onPath(c.P,c.u);let X=c.i%C.n+.5+p[0],Z=(c.i/C.n|0)+.5+p[1],A=p[2];c.vis=1;if(c.ex>0){const b=c.st=='park'?c.to:c.from,G=c.st=='park'?(c.kerb!==undefined?kerbPos(c.kerb,c.kd,c.kk):c.bay!==undefined?bayPos(c.to,c.bay):null):c.fpos;if(G){const e=c.ex*c.ex*(3-2*c.ex);X+=(G[0]-X)*e;Z+=(G[1]-Z)*e;A+=Math.atan2(Math.sin(G[2]-A),Math.cos(G[2]-A))*e}else if(b>=0){const e=c.ex*c.ex,dx=b%C.n-c.i%C.n,dz=(b/C.n|0)-(c.i/C.n|0);X+=dx*e*.42;Z+=dz*e*.42;const w=Math.atan2(c.st=='park'?dz:-dz,c.st=='park'?dx:-dx);A+=Math.atan2(Math.sin(w-A),Math.cos(w-A))*Math.min(1,c.ex*1.4)*.8}}
 c.x=X;c.z=Z;c.a=c.a===undefined?A:c.a+Math.atan2(Math.sin(A-c.a),Math.cos(A-c.a))*Math.min(1,dt*14);
-if(Math.hypot(X-tx,Z-tz)<dist+14)drawCar(m,c);return true})}
-let beamN=0;
+if(Math.hypot(X-tx,Z-tz)<dist+14&&chunks.has(key(c.i)))drawCar(m,c);return true})}
+let beamN=0;const shown=(x,z)=>chunks.has((z/4|0)*100000+(x/4|0));
 function drawCar(m,c){const L=c.len,B=c.wd,ca=Math.cos(c.a),sa=Math.sin(c.a),f=L*.4,y0=surfaceY(c.x-ca*f,c.z-sa*f),y1=surfaceY(c.x+ca*f,c.z+sa*f),O=[c.x,(y0+y1)/2,c.z,(y1-y0)/(2*f)],b=(f,u,q,l,h,w,col)=>obox(m,O,c.a,f,u,q,l,h,w,col),far=dist>26,GL=0x1C2A38,braking=c.acc<-.5||c.v<.05;
 const turn=c.st=='park'||c.ex>0?1:(()=>{const t=(c.out-c.in+4)%4;if(t&&jinfo(c.i).on0)return t==1?1:-1;if(c.P.len-c.u<.7&&c.r[c.k+2]!==undefined&&jinfo(c.r[c.k+1]).on0){const q=(dirTo(c.r[c.k+1],c.r[c.k+2])-c.out+4)%4;return q==1?1:q==3?-1:0}return 0})();
 if(c.type=='bike'||c.type=='moto'){const mo=c.type=='moto',h=mo?.03:.026;for(const q of[-1,1])b(q*L*.36,0,0,.035,.035,.008,0x15161A);const s=Math.sin(time*(mo?0:9)+c.id)*.012,top=[0xD9455F,0x3F9E5A,0xE8871A,0x2F6FB0,0xF2C41C][c.id%5];
@@ -1081,6 +1079,8 @@ for(let k=a;k<=e;k++){const t=(k-a+1)/(L+1),i=path[k];C.h[i]=Math.max(.2,p+(r-p)
 function waterSpan(i,dx,inZ,max){const n=C.n;let c=1;for(const s of[-1,1]){let q=i;while(true){const x=q%n+(dx?s:0),z=(q/n|0)+(dx?0:s);if(x<0||z<0||x>=n||z>=n)return 99;q=z*n+x;if(!inZ.has(q))return 99;if(!C.wet[q])break;if(++c>max)return 99}}return c}
 function*cityPlanG(V){const key=[districtRenderVersion,C.seed,C.n,C.off,diagAI].join('|');if(key===cityKey)return;const T=C.type,n=C.n,o=C.off,F=new Float32Array(n*n).fill(NaN),K=new Uint8Array(n*n);C.grid=C.grid||{};for(const id in C.grid)if(!V.has(+id))delete C.grid[id];const segs=new Map();
 for(const[id,P]of V){yield*flatPlanG(P,F);if(C.type!==T)return;segs.set(id,yield*gridPlanG(id,P,K));if(C.type!==T)return}
+// Autobahnen sind Fixpunkte: das Gelände daneben passt sich ihrer Höhe an
+{const N=new Map();for(let i=0;i<n*n;i++){if(!(i&8191)){yield;if(C.type!==T)return}if(!isHwy(i)||C.wet[i])continue;const x=i%n,z=i/n|0;for(let b=-5;b<=5;b++)for(let a=-5;a<=5;a++){const X=x+a,Z=z+b,d=Math.hypot(a,b);if(d>5.2||X<0||Z<0||X>=n||Z>=n)continue;const j=Z*n+X;if(F[j]!==F[j])continue;const q=N.get(j);if(!q||d<q[0])N.set(j,[d,C.h[i]])}}for(const[j,[d,y]]of N){const w=nice(5.4,.9,d);F[j]=F[j]*(1-w)+y*w}}
 // Unter geplanten Straßen werden die Wellen etwas geglättet, daneben bleiben sie stehen
 {const G=F.slice();let c=0;for(let i=0;i<n*n;i++){if(!(++c&4095)){yield;if(C.type!==T)return}if(!K[i]||F[i]!==F[i])continue;let s=F[i]*2,w=2;for(const m of around(i))if(F[m]===F[m]){s+=F[m];w++}G[i]=s/w}F.set(G)}
 flatT=F;planK=K;cityN=n;cityOff=o;roadSegs.clear();for(const[a,b]of segs)roadSegs.set(a,b);cityKey=key}
@@ -1123,21 +1123,59 @@ const br=deckBridges(best.c,net);if(br){toast='Developing Zone baut eine Brücke
 toast=['','Developing Zone baut eine Hauptstraße','Developing Zone baut eine Sammelstraße','Developing Zone erschließt eine Seitenstraße','Developing Zone baut eine diagonale Straße'][best.k];return true}
 /* ---------- Erdarbeiten: Großmaschinen ebnen das Baugebiet ein ---------- */
 let earthScan=0,earthT=null;
-function earthTick(dt,m){const k=dt*(speed==3?2.5:1),n=C.n;if(earthT!==C.type){earthT=C.type;earth=[];earthLeft.clear();earthScan=0}if(!cityOk()){return}
-if((earthScan-=k)<=0){earthScan=2.5;earthLeft.clear();for(const[id,P]of villages()){const g=C.grid?.[id]||[0,0],L=[];for(const p of P){const x=p[0]+C.off,z=p[1]+C.off;if(x<0||z<0||x>=n||z>=n)continue;const i=z*n+x,d=Math.abs(offLevel(i));if(d>(fixedT(i)?.4:.14))L.push(i)}if(L.length)earthLeft.set(id,{L,g});
+function earthTick(dt,m){const k=dt*(speed==3?2.5:1),n=C.n;if(earthT!==C.type){earthT=C.type;earth=[];earthLeft.clear();earthScan=0}if(!cityOk()){redoTick();return}
+if((earthScan-=k)<=0){earthScan=2.5;redoTick();earthLeft.clear();for(const[id,P]of villages()){const g=C.grid?.[id]||[0,0],L=[],F=[];for(const p of P){const x=p[0]+C.off,z=p[1]+C.off;if(x<0||z<0||x>=n||z>=n)continue;const i=z*n+x,d=Math.abs(offLevel(i));if(fixedT(i)){if(d>.18&&!C.bau[i]&&!isHwy(i)&&C.type[i]!=WIND)F.push(i)}else if(d>.14)L.push(i)}// Steht etwas auf zu hohem oder zu tiefem Grund: gruppenweise abreißen, Geld kommt in die Dorfkasse zurück
+if(F.length){const open=Object.keys(C.redo||{}).length;if(open<14){const a=F[rand(F.length)];F.sort((p,q)=>cheb(p,a)-cheb(q,a));for(const i of F.slice(0,Math.min(6,14-open))){purse(id).money+=D[C.type[i]][1];clearForEarth(i)}toast='Gelände wird angepasst: Gebäude werden abgerissen und danach neu gebaut'}}
+if(L.length)earthLeft.set(id,{L,g});
 const have=earth.filter(e=>e.id===id&&!e.out),need=L.length?clamp(Math.ceil(L.length/45),2,9):0;for(let q=have.length;q<need;q++){const s=roads.length?roads[rand(roads.length)]:L[rand(L.length)];earth.push({id,kind:q%3,x:s%n-C.off+.5,z:(s/n|0)-C.off+.5,a:0,t:0,work:0,seed:Math.random()*9})}if(have.length>need+2)have[have.length-1].out=6}}
 earth=earth.filter(e=>{const W=earthLeft.get(e.id);if(!W&&!e.out)e.out=4;if(e.out&&(e.out-=k)<=0)return false;
 const goto=(X,Z,v)=>{const dx=X-e.x,dz=Z-e.z,d=Math.hypot(dx,dz);if(d<.15)return true;const s=Math.min(d,v*k);e.x+=dx/d*s;e.z+=dz/d*s;const w=Math.atan2(dz,dx);e.a+=Math.atan2(Math.sin(w-e.a),Math.cos(w-e.a))*Math.min(1,k*4);return false};e.busy=false;
 if(W&&!e.out){if(e.kind==2){// Muldenkipper pendelt zwischen Bagger und Zonenrand
 if(!e.to||goto(e.to[0],e.to[1],2.4)){e.full=!e.full;const b=earth.find(q=>q.id===e.id&&q.kind!=2);if(e.full&&b)e.to=[b.x+.9,b.z+.5];else{const a=Math.random()*6.28;e.to=[clamp(e.x+C.off+Math.cos(a)*7,2,n-2)-C.off,clamp(e.z+C.off+Math.sin(a)*7,2,n-2)-C.off];e.load=true}if(e.full)e.load=false}}
-else{const bad=e.job!==undefined&&Math.abs(offLevel(e.job))<(fixedT(e.job)?.41:.14);if(e.job===undefined||bad){let b=-1,bs=1e9;const L=W.L;for(let q=0;q<Math.min(L.length,160);q++){const i=L[L.length>160?rand(L.length):q];if(Math.abs(offLevel(i))<(fixedT(i)?.41:.14))continue;const x=i%n-C.off+.5,z=(i/n|0)-C.off+.5,s=Math.hypot(x-e.x,z-e.z)+Math.hypot(x-W.g[0],z-W.g[1])*.45+(earth.some(o=>o!==e&&o.job!==undefined&&Math.max(Math.abs(o.job%n-i%n),Math.abs((o.job/n|0)-(i/n|0)))<4)?9:0);if(s<bs){bs=s;b=i}}e.job=b<0?undefined:b}
+else{const bad=e.job!==undefined&&Math.abs(offLevel(e.job))<.14||e.job!==undefined&&fixedT(e.job)>0;if(e.job===undefined||bad){let b=-1,bs=1e9;const L=W.L;for(let q=0;q<Math.min(L.length,160);q++){const i=L[L.length>160?rand(L.length):q];if(fixedT(i)||Math.abs(offLevel(i))<.14)continue;const x=i%n-C.off+.5,z=(i/n|0)-C.off+.5,s=Math.hypot(x-e.x,z-e.z)+Math.hypot(x-W.g[0],z-W.g[1])*.45+(earth.some(o=>o!==e&&o.job!==undefined&&Math.max(Math.abs(o.job%n-i%n),Math.abs((o.job/n|0)-(i/n|0)))<4)?9:0);if(s<bs){bs=s;b=i}}e.job=b<0?undefined:b}
 if(e.job!==undefined){const x=e.job%n-C.off+.5,z=(e.job/n|0)-C.off+.5,near=Math.hypot(x-e.x,z-e.z)<1.1;if(near||goto(x,z,1.8)){e.busy=true;if(e.kind==1){const q=time*.8+e.seed;goto(x+Math.cos(q)*.8,z+Math.sin(q*1.3)*.8,1.1)}
-if((e.work+=k)>.7){const step=.42*e.work;e.work=0;const X=e.job%n,Z=e.job/n|0;for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const xx=X+a,zz=Z+b;if(a*a+b*b>6||xx<0||zz<0||xx>=n||zz>=n)continue;const i=zz*n+xx,d=offLevel(i);if(Math.abs(d)<(fixedT(i)?.4:.03)||flatT[i]!==flatT[i])continue;const h=heightNow(i),s=clamp(d,-step,step);C.h[i]=Math.max(.2,h+s);C.ter[i]=1;if(C.type[i]==FOREST&&Math.abs(d)>.12){C.type[i]=GRASS;C.mix[i]=0}if(C.type[i]==GRASS&&Math.abs(d)>.06)C.wear[i]=235;touch(i)}}}}}}
-const X=e.x+C.off,Z=e.z+C.off;if(flat||Math.hypot(X-tx,Z-tz)>dist+10||dist>55)return true;const d=.35,ca=Math.cos(e.a),sa=Math.sin(e.a),y0=Math.max(0,surfaceY(X-ca*d,Z-sa*d)),y1=Math.max(0,surfaceY(X+ca*d,Z+sa*d));drawGiant(m,e,[X,(y0+y1)/2,Z,(y1-y0)/(2*d)]);return true})}
+if((e.work+=k)>.7){const step=.42*e.work;e.work=0;const X=e.job%n,Z=e.job/n|0;for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const xx=X+a,zz=Z+b;if(a*a+b*b>6||xx<0||zz<0||xx>=n||zz>=n)continue;const i=zz*n+xx,d=offLevel(i);if(fixedT(i)||Math.abs(d)<.03||flatT[i]!==flatT[i])continue;const h=heightNow(i),s=clamp(d,-step,step);C.h[i]=Math.max(.2,h+s);C.ter[i]=1;if(C.type[i]==FOREST&&Math.abs(d)>.12){C.type[i]=GRASS;C.mix[i]=0}if(C.type[i]==GRASS&&Math.abs(d)>.06)C.wear[i]=235;touch(i)}}}}}}
+const X=e.x+C.off,Z=e.z+C.off;if(flat||Math.hypot(X-tx,Z-tz)>dist+10||dist>55||!shown(X,Z))return true;const d=.35,ca=Math.cos(e.a),sa=Math.sin(e.a),y0=Math.max(0,surfaceY(X-ca*d,Z-sa*d)),y1=Math.max(0,surfaceY(X+ca*d,Z+sa*d));drawGiant(m,e,[X,(y0+y1)/2,Z,(y1-y0)/(2*d)]);return true})}
 function drawGiant(m,e,O){const Y=0xF2A81E,DK=0x26292E,B=(f,u,q,l,h,w,c)=>obox(m,O,e.a,f,u,q,l,h,w,c),bl=Math.sin(time*6+e.seed)>0?0xFFA020:0x8A5A10;
 if(e.kind==0){for(const q of[-.17,.17])B(0,0,q,.62,.13,.11,DK);const w=e.busy?time*1.1+e.seed:0,b=e.a+(e.busy?Math.sin(w*.5)*.8:0),A=(f,u,q,l,h,d,c)=>obox(m,[O[0],O[1],O[2]],b,f,u,q,l,h,d,c),P=(f,u)=>[O[0]+Math.cos(b)*f,O[1]+u,O[2]+Math.sin(b)*f],g=.5+.5*Math.sin(w);A(-.08,.14,0,.5,.17,.38,Y);A(-.28,.16,0,.12,.17,.38,0x3A3F47);A(.08,.31,-.1,.18,.15,.15,0x35546F);A(.08,.46,-.1,.2,.012,.17,Y);const E=P(.52,.72+g*.1),T=P(.86+g*.16,.2+g*.4);m.beam(P(.14,.26),E,.034,Y);m.beam(E,T,.026,Y);obox(m,[T[0],T[1]-.1,T[2]],b,.02,0,0,.17,.13,.2,0x55595F);if(e.busy&&g>.45)obox(m,[T[0],T[1]-.02,T[2]],b,.02,0,0,.13,.06,.16,0x7A5636);m.box(P(.08,0)[0]-.015,O[1]+.475,P(.08,0)[2]-.015,.03,.03,.03,bl)}
 else if(e.kind==1){for(const q of[-.17,.17])B(0,0,q,.52,.14,.11,DK);B(-.03,.13,0,.4,.15,.28,Y);B(-.08,.28,0,.2,.16,.2,0x35546F);B(-.08,.44,0,.22,.014,.22,Y);B(.36,.01,0,.035,.2,.54,0xC9CDD1);for(const q of[-.13,.13])B(.2,.07,q,.28,.03,.03,DK);B(-.34,.05,0,.05,.12,.05,DK);B(.1,.28,.08,.02,.12,.02,DK);B(-.08,.455,0,.03,.03,.03,bl);if(e.busy)for(let k=0;k<4;k++){const u=(time*.7+k/4)%1;m.blob(O[0]+Math.cos(e.a)*.45+(k-1.5)*.12*Math.sin(e.a),O[1]+.06+u*.2,O[2]+Math.sin(e.a)*.45-(k-1.5)*.12*Math.cos(e.a),.05+u*.05,0xB59A78)}}
 else{for(const f of[-.2,.22])for(const q of[-.16,.16])B(f,0,q,.17,.17,.08,0x15161A);B(0,.13,0,.62,.05,.24,DK);B(.22,.18,0,.16,.16,.3,Y);B(.26,.25,-.07,.1,.1,.12,0x35546F);B(-.1,.18,0,.44,.02,.36,Y);for(const q of[-.17,.17])B(-.1,.2,q,.44,.12,.02,Y);B(.12,.2,0,.02,.2,.36,Y);B(.2,.4,0,.18,.015,.36,Y);if(e.load){B(-.1,.2,0,.4,.13,.31,0x7A5636);B(-.12,.33,0,.24,.05,.2,0x8A6646)}B(.22,.345,.1,.03,.03,.03,bl)}}
+
+/* ---------- Start-Autobahn: sucht sich ihren Weg durchs Gelände ---------- */
+const D8=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+// Suche in acht Richtungen mit Kosten für Berge, Steigung, Wasser und Kurven. ok(i) begrenzt das Suchgebiet, end(i,dir) ist das Ziel
+function routeHwy(s,dir,ok,end){const n=C.n,T=C.type,H=i=>C.wet[i]?.2:C.hr[i],dist=new Map([[s*8+dir,0]]),from=new Map(),Q=[[s*8+dir]];let k=0;
+for(let c=0;c<Q.length&&k<400000;c++)for(const st of Q[c]||[]){if(dist.get(st)!==c)continue;k++;const i=st>>3,d=st&7,x=i%n,z=i/n|0;if(i!==s&&end(i,d)){const r=[];for(let q=st;q!==undefined;q=from.get(q))r.push(q);return r.reverse().map(q=>[q>>3,q&7])}
+for(const t of[0,-1,1]){const e=(d+t+8)%8,[a,b]=D8[e],X=x+a,Z=z+b;if(X<0||Z<0||X>=n||Z>=n)continue;const j=Z*n+X,m=[j];if(a&&b)m.push(z*n+X,Z*n+x);if(m.some(q=>!ok(q)||building(T[q])||road(T[q])||edgeDir(q)>=0&&(e&1||edgeDir(q)*2!==e)))continue;const dg=a&&b,h=H(j),v=c+Math.round((dg?14:10)+(t?26:0)+Math.max(0,h-.7)*22+Math.abs(h-H(i))*30+(C.wet[j]?16:0)+lat(X-C.off,Z-C.off,5200)*3);const q=j*8+e;if(v<(dist.get(q)??1e9)){dist.set(q,v);from.set(q,st);(Q[v]||(Q[v]=[])).push(q)}}}return null}
+// Richtungen in Kacheln umsetzen; Schrägen laufen als Treppe, die als gerade 45°-Strecke gezeichnet wird
+function hwyCells(R){const n=C.n,out=[R[0][0]];let ax=0;for(let k=1;k<R.length;k++){const p=R[k-1][0],q=R[k][0],dx=q%n-p%n,dz=(q/n|0)-(p/n|0);if(dx&&dz){out.push(ax?p+dz*n:p+dx);out.push(q)}else{ax=dz?1:0;out.push(q)}}return out}
+function layHwy(P){const old=new Set();for(const i of P){if(C.type[i]!=GRASS&&C.type[i]!=FOREST)old.add(i);C.type[i]=MAIN;C.wid[i]=3+4*HWY;C.vr[i]=4;C.lvl[i]=100;C.bau[i]=C.reno[i]=C.wear[i]=0;C.mix[i]=0}
+// Höhenverlauf glätten, danach Böschungen anlegen
+const h=P.map(i=>C.wet[i]?.25:C.hr[i]);for(let r=0;r<40;r++)for(let k=1;k<h.length-1;k++)h[k]=h[k]*.5+(h[k-1]+h[k+1])*.25;P.forEach((i,k)=>{if(!C.wet[i]){C.h[i]=clamp(h[k],.24,3.5);C.ter[i]=1}});deckBridges(P);
+const n=C.n,best=new Map();for(const i of P){if(C.wet[i])continue;const x=i%n,z=i/n|0;for(let b=-4;b<=4;b++)for(let a=-4;a<=4;a++){const X=x+a,Z=z+b,d=Math.hypot(a,b);if(!d||d>4.3||X<0||Z<0||X>=n||Z>=n)continue;const j=Z*n+X;if(C.wet[j]||road(C.type[j])||building(C.type[j]))continue;const o=best.get(j);if(!o||d<o[0])best.set(j,[d,C.h[i]])}}
+for(const[j,[d,y]]of best){const g=C.ter[j]?C.h[j]:C.hr[j],lim=Math.max(0,d-1)*.32+.05,v=clamp(g,y-lim,y+lim);if(Math.abs(v-g)>.03){C.h[j]=Math.max(.2,v);C.ter[j]=1}}roadVer++}
+function startHighway(){const n=C.n;if(n<20)return false;const ew=lat(3,7,5100)<.5,c=n>>1,sd=lat(9,2,5100)<.5?-1:1,mid=c+sd*(n<40?4:7),band=Math.min(n,34),I=(u,w)=>ew?w*n+u:u*n+w,ok=i=>Math.abs((ew?i/n|0:i%n)-mid)<=band;
+const u=i=>ew?i%n:i/n|0,w=i=>ew?i/n|0:i%n,fw=ew?0:2,s=clamp(mid+Math.round((lat(1,1,5100)-.5)*n*.5),4,n-5);
+const A=routeHwy(I(0,s),fw,ok,(i,d)=>u(i)==c&&Math.abs(w(i)-mid)<=2&&d==fw);if(!A)return false;const l=A[A.length-1],used=new Set(hwyCells(A)),e=clamp(mid+Math.round((lat(5,8,5100)-.5)*n*.5),4,n-5);
+const B=routeHwy(l[0],fw,i=>ok(i)&&!used.has(i),(i,d)=>u(i)==n-1&&d==fw&&Math.abs(w(i)-e)<n*.3);if(!B)return false;const P=hwyCells([...A,...B.slice(1)]);layHwy(P);
+// Raststätte mit Parkplatz und eine Anschlussstelle Richtung Kartenmitte
+const flatSpot=i=>i>=0&&(C.type[i]==GRASS||C.type[i]==FOREST)&&!C.wet[i],put0=(i,t,p)=>{C.type[i]=t;C.vr[i]=128+rand(9);C.lvl[i]=0;C.mix[i]=0;C.h[i]=C.h[p];C.ter[i]=1};
+const str=P.filter(i=>{const L=linksAt(i);return L.length==2&&L[1]-L[0]==2&&!C.wet[i]});const rs=str.filter(i=>Math.abs(u(i)-n*.22)<n*.14||Math.abs(u(i)-n*.8)<n*.12);for(let k=0;k<30&&rs.length;k++){const i=rs[lat(k,4,5300)*rs.length|0],q=around(i).filter(flatSpot);if(q.length==2){put0(q[0],REST,i);put0(q[1],PARKLOT,i);break}}
+const js=str.filter(i=>Math.abs(u(i)-c)<6).sort((a,b)=>Math.abs(u(a)-c)-Math.abs(u(b)-c));for(const i of js){const d=ew?(sd>0?3:1):(sd>0?2:0),R=[];let q=i;for(let k=0;k<4;k++){q=next(q,d);if(!flatSpot(q)||around(q).some(m=>road(C.type[m])&&m!==i&&!R.includes(m)))break;R.push(q)}if(R.length==4){R.forEach((q,k)=>{C.type[q]=ROAD;C.wid[q]=1;C.lvl[q]=50;C.vr[q]=0;C.mix[q]=0;const g=C.ter[q]?C.h[q]:C.hr[q];C.h[q]=clamp(g,C.h[i]-.25*(k+1),C.h[i]+.25*(k+1));C.ter[q]=1});break}}
+roadVer++;return true}
+// Beim Vergrößern der Karte sucht sich jede Autobahn den Weg zum neuen Rand
+function extendHwy(list,by){const n=C.n;for(const[i,d]of list){const e=d*2,z0=i/n|0,x0=i%n;let R=routeHwy(i,e,j=>{const x=j%n,z=j/n|0;return d==0?x>x0:d==1?z>z0:d==2?x<x0:z<z0},(j,q)=>edgeDir(j)==d&&q==e);
+let P;if(R)P=hwyCells(R);else{P=[i];let j=i;while((j=next(j,d))>=0)P.push(j)}const h=C.h[i],w=C.wet[i];layHwy(P);if(!w){C.h[i]=h;for(let k=1;k<Math.min(6,P.length);k++)if(!C.wet[P[k]])C.h[P[k]]+=(h-C.h[P[k]])*(1-k/6)}}roadVer++}
+/* ---------- Gelände unter Gebäuden: erst abreißen, dann anpassen, dann neu bauen ---------- */
+const terraTodo=new Map();
+// Merkt sich, was hier stand; nach den Erdarbeiten wird dasselbe wieder gebaut
+function clearForEarth(i,keep=true){const t=C.type[i];if(C.bau[i]>100)return;C.redo=C.redo||{};if(keep)C.redo[wkey(i)]=[t,C.vr[i],C.wid[i],C.lvl[i]];startDemo(i);const s=sites.get(wkey(i));if(s)s.blast=null}
+function redoTick(){const n=C.n;for(const k in C.redo||{}){const[x,z]=k.split(',').map(Number),i=(z+C.off)*n+x+C.off,[t,v,w,l]=C.redo[k],T=C.type[i];if(T===undefined||i<0){delete C.redo[k];continue}if(C.bau[i]>100||terraTodo.has(k))continue;if(T!=GRASS&&T!=FOREST||C.wet[i]&&!road(t)){delete C.redo[k];continue}
+if(Math.abs(offLevel(i))>.13)continue;delete C.redo[k];if(put(i,t,{money:1e12},v)){if(road(t)){C.wid[i]=w;C.lvl[i]=l;C.vr[i]=v}}}}
+// Geländepinsel unter einem Bauwerk: Änderung vormerken und Bagger rufen
+function askTerrain(i,h,w){const k=wkey(i);terraTodo.set(k,{h,w});if(C.bau[i]<=100)clearForEarth(i,!w);toast='Hier steht etwas: Erst kommt der Abriss, dann wird das Gelände angepasst'}
+// Umgebung eines Neubaus angleichen, damit kein Fundament hochsteht
+function easeAround(i){const n=C.n,x=i%n,z=i/n|0,y=C.h[i];for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const X=x+a,Z=z+b;if(!a&&!b||X<0||Z<0||X>=n||Z>=n)continue;const j=Z*n+X;if(fixedT(j)||C.wet[j]||road(C.type[j])||cityOk()&&flatT[j]===flatT[j])continue;const g=naturalH(j),lim=.1+.16*(Math.max(Math.abs(a),Math.abs(b))-1),v=clamp(g,y-lim,y+lim);if(Math.abs(v-g)>.02){C.h[j]=Math.max(.2,v);C.ter[j]=1;touch(j)}}}
 
 /* ---------- Baustellen: planieren, anliefern, montieren, abreißen, abfahren ---------- */
 // Jedes Teil muss angeliefert werden, bevor es eingebaut werden kann.
@@ -1149,8 +1187,9 @@ let rigs=[],workT=null,siteCount=[0,0,0],blastChance=.5;const sites=new Map(),ro
 function addSite(i){const t=C.type[i],reno=C.reno[i]&&!C.bau[i],v=reno?C.reno[i]:C.bau[i],demo=!reno&&v>100,p=((v-1)%100)/99,parts=reno?(road(t)?['asphalt']:['steel','wall']):partsOf(t,C.vr[i]),N=parts.length,H=road(t)?1:Math.max(1,Math.ceil(N*.6));
 sites.set(wkey(i),{x:i%C.n-C.off,z:(i/C.n|0)-C.off,demo,reno:!!reno,p,parts,N,H,got:demo?0:reno?Math.floor(p*N+.01):p>GRADE?Math.floor((p-GRADE)/(1-GRADE)*N+.01):0,gone:demo?Math.floor(clamp((.4-p)/.3,0,1)*H+.01):0,out:0,next:0,on:false,rig:null,path:null})}
 function startSite(i){const t=C.type[i];C.bau[i]=1;C.reno[i]=0;C.wear[i]=0;
-// Bauplatz auf Straßenniveau planieren
-if(!road(t)&&!C.wet[i]){const q=around(i).filter(m=>road(C.type[m])&&!C.wet[m]&&Math.abs(C.h[m]-C.h[i])<1.3)[0];if(q!==undefined)C.h[i]=C.h[q];C.ter[i]=1}addSite(i)}
+// Fundament sitzt genau auf der geplanten Geländehöhe; außerhalb von Zonen auf Straßen- bzw. Geländehöhe
+if(!C.wet[i]&&!isHwy(i)&&t!=WIND&&cityOk()&&flatT[i]===flatT[i]){C.h[i]=flatT[i];C.ter[i]=1}
+else if(!road(t)&&!C.wet[i]){const q=around(i).filter(m=>road(C.type[m])&&!C.wet[m]&&Math.abs(C.h[m]-C.h[i])<1.3)[0];C.h[i]=q!==undefined?C.h[q]:Math.max(.2,natY(i%C.n+.5,(i/C.n|0)+.5));C.ter[i]=1}addSite(i)}
 // Eine angefangene Baustelle wird ab ihrem jetzigen Stand zurückgebaut.
 function startDemo(i,fall){const v=C.bau[i];if(v>100)return;C.reno[i]=0;roadTodo.delete(i);C.bau[i]=v?100+Math.max(12,v):200;addSite(i);{const s=sites.get(wkey(i));if(fall)s.fall=true;else if(!v&&blastable(i)&&Math.random()<blastChance)s.blast={ph:'prep',t:0}}if(road(C.type[i]))roadVer++;touch(i);later()}
 function startReno(i){if(C.bau[i]||C.reno[i])return false;C.reno[i]=1;addSite(i);touch(i);return true}
@@ -1167,7 +1206,7 @@ while(d>1.45){g=[g[0]+(me[0]-g[0])/d,g[1]+(me[1]-g[1])/d];path.push(g);d=Math.hy
 const out=[path[0]];for(let k=0;k<path.length-1;k++){const a=k?[(path[k-1][0]+path[k][0])/2,(path[k-1][1]+path[k][1])/2]:path[0],w=path[k],c=[(w[0]+path[k+1][0])/2,(w[1]+path[k+1][1])/2],ti=Math.floor(w[1]+C.off)*n+Math.floor(w[0]+C.off),b=k&&isDiag(ti)&&[0,1,2,3].some(d=>edgeDiag(ti,d))?[(a[0]+c[0])/2,(a[1]+c[1])/2]:w;for(let j=1;j<=5;j++){const t=j/5,u=1-t;out.push([u*u*a[0]+2*u*t*b[0]+t*t*c[0],u*u*a[1]+2*u*t*b[1]+t*t*c[1]])}}
 const e=[me[0]+(g[0]-me[0])/d*.57,me[1]+(g[1]-me[1])/d*.57],l=out[out.length-1];out.push([(l[0]+e[0])/2,(l[1]+e[1])/2],e);return out}
 function finishSite(i,s){const t=C.type[i];C.wear[i]=0;if(s.reno){C.reno[i]=0;const w=roadTodo.get(i);roadTodo.delete(i);if(w&&road(t)){if(w[0]&&(t==ROAD||t==MAIN))C.type[i]=w[0];C.wid[i]=w[1]}touch(i);return}
-C.bau[i]=0;if(road(t)){roadVer++;if(!s.demo&&SPEC(i).old)C.wear[i]=120+rand(40)}if(s.demo){C.type[i]=GRASS;C.lvl[i]=C.vr[i]=C.wid[i]=C.pow[i]=0;C.mix[i]=0;C.wear[i]=210}else if(zone(t)&&!C.lvl[i])C.lvl[i]=1;touch(i);later()}
+C.bau[i]=0;if(road(t)){roadVer++;if(!s.demo&&SPEC(i).old)C.wear[i]=120+rand(40)}if(s.demo){C.type[i]=GRASS;C.lvl[i]=C.vr[i]=C.wid[i]=C.pow[i]=0;C.mix[i]=0;C.wear[i]=210;const q=terraTodo.get(wkey(i));if(q){terraTodo.delete(wkey(i));C.h[i]=q.h;C.wet[i]=q.w;C.ter[i]=1;devVer++}}else if(zone(t)&&!C.lvl[i])C.lvl[i]=1;touch(i);later()}
 // Gedrehter Quader für Fahrzeuge: Ursprung, Blickrichtung a, Mitte (vor, hoch, seitlich), Maße
 function obox(m,O,a,f,u,q,L,H,B,c){const ca=Math.cos(a),sa=Math.sin(a),P=(x,y,z)=>[O[0]+ca*x-sa*z,O[1]+y+x*(O[3]||0),O[2]+sa*x+ca*z],x0=f-L/2,x1=f+L/2,z0=q-B/2,z1=q+B/2,y1=u+H,A=[P(x0,u,z0),P(x1,u,z0),P(x1,u,z1),P(x0,u,z1)],T=[P(x0,y1,z0),P(x1,y1,z0),P(x1,y1,z1),P(x0,y1,z1)];
 for(let k=0;k<4;k++){const n=(k+1)%4;m.quad(c,...A[k],...A[n],...T[n],...T[k])}m.quad(c,...T[0],...T[1],...T[2],...T[3])}
@@ -1217,7 +1256,7 @@ if(s.p>.4)s.p=Math.max(.4,s.p-k/(T*.8));else{const low=.4-.3*s.gone/s.H;if(s.p>l
 if(s.p<.62&&s.gone+s.out<s.H&&s.out<2&&(s.next-=k)<=0)addTruck(s,i,'rubble',true)}}
 else{// Planieren braucht die Raupe vor Ort, danach zählt jede Lieferung
 if(s.p<GRADE){if(!s.rig){s.rig={kind:2,s:0,mode:'hin',path:s.path,site:s,seed:Math.random()*9};rigs.push(s.rig)}else if(s.rig.mode=='da')s.p=Math.min(GRADE,s.p+k*(rd?.06:.03))}
-else if(s.rig){s.rig.mode='weg';s.rig=null;s.graded=true}
+else if(s.rig){s.rig.mode='weg';s.rig=null;s.graded=true;if(!rd)easeAround(i)}
 s.next-=k;if((s.p>=GRADE*.6)&&s.got+s.out<s.N&&s.out<2&&s.next<=0)addTruck(s,i,s.parts[s.got+s.out]);
 const cap=GRADE+(1-GRADE)*s.got/s.N;if(s.p>=GRADE&&s.p<cap)s.p=Math.min(cap,s.p+k/T)}
 if(s.demo?s.p<=0:s.p>=1){if(s.boom)dropDebris(s);finishSite(i,s);sites.delete(sk);if(s.rig)s.rig.mode='weg';continue}
@@ -1230,7 +1269,7 @@ if(r.mode=='hin'){r.s+=go*(r.kind?5:7);if(r.s>=L){r.s=L;r.mode='da'}}else if(r.m
 const back=r.mode=='weg',at=S=>{const s=clamp(S,0,L),q=Math.min(L-1,Math.floor(s)),f=s-q,A=r.path[q],B=r.path[q+1],sg=back?-1:1,dx=B[0]-A[0],dz=B[1]-A[1],d=Math.hypot(dx,dz)||1,side=.14*Math.min(1,(L-s)/4);return[A[0]+dx*f-dz/d*side*sg+C.off,A[1]+dz*f+dx/d*side*sg+C.off,Math.atan2(dz*sg,dx*sg)]};
 const p=at(r.s),want=p[2];r.a=r.a===undefined?want:r.a+Math.atan2(Math.sin(want-r.a),Math.cos(want-r.a))*Math.min(1,k*7);r.x=p[0];r.z=p[1];
 let q;if(r.heavy){q=at(r.s-(back?-1:1)*r.len*5);r.bx=q[0];r.bz=q[1]}
-if(Math.hypot(r.x-tx,r.z-tz)>dist+14)return true;
+if(Math.hypot(r.x-tx,r.z-tz)>dist+14||!shown(r.x,r.z))return true;
 const ca=Math.cos(r.a)*.12,sa=Math.sin(r.a)*.12,y0=surfaceY(r.x-ca,r.z-sa),y1=surfaceY(r.x+ca,r.z+sa);if(q){const h=Math.hypot(q[0]-r.x,q[1]-r.z);r.rear=h>.2?[q[0],surfaceY(q[0],q[1])+.005,q[1]]:[r.x-Math.cos(r.a)*r.len,y0,r.z-Math.sin(r.a)*r.len]}
 drawRig(m,r,[r.x,(y0+y1)/2+.005,r.z,r.mode=='da'?0:(y1-y0)/.24],r.a);
 // Begleitfahrzeuge mit Warnlicht
@@ -1485,7 +1524,8 @@ if(sel.brush=='r'){if(free(j))put(j,x%4==0||z%4==0?ROAD:[ROW,ROW,POOR,MID,MID,SH
 if(sel.brush=='d'){if(inManualZone(j)){toast='Hier liegt eine nicht-autonome Ortszone';continue}const p=[x-C.off,z-C.off,vid],q=(C.dev=C.dev||[]).findIndex(q=>q[0]==p[0]&&q[1]==p[1]);if(devErase){if(q>=0){C.dev.splice(q,1);zoneChanged=true}}else if(q<0){C.dev.push(p);zoneChanged=true}toast=devErase?'Developing Zone verkleinert':'Developing Zone markiert';continue}
 if(sel.brush=='o'){const p=[x-C.off,z-C.off],O=C.ort=C.ort||[],q=O.findIndex(q=>q[0]==p[0]&&q[1]==p[1]);if(devErase){if(q>=0){O.splice(q,1);zoneChanged=true}}else if(q<0){O.push(p);manualRemove.push(p[0]+','+p[1]);zoneChanged=true}toast=devErase?'Ortszone verkleinert':'Manuelle Ortszone markiert';continue}
 if(sel.brush=='f'){if(!mask||C.wet[j]||(t!=GRASS&&t!=FOREST))continue;C.type[j]=FOREST;C.mix[j]=mask>>>0}
-else{let h=C.h[j],w=C.wet[j];if(mode==4){if(t!=GRASS&&t!=FOREST)continue;w=1;h=0;C.type[j]=GRASS;C.mix[j]=0}else if(mode==1&&w)continue;else{w=0;const av=around(j).reduce((v,m,_,l)=>v+C.h[m]/l.length,0);h=clamp(mode==0?h+.25:mode==1?h-.25:mode==2?level:mode==3?(h+av)/2:h,.2,6)}C.h[j]=h;C.wet[j]=w;C.ter[j]=1;devVer++}
+else{const fx=t!=GRASS&&t!=FOREST,td=terraTodo.get(wkey(j));let h=td?td.h:C.wet[j]?0:C.ter[j]||fx?C.h[j]:C.hr[j],w=C.wet[j];if(fx){if(w)continue;const av=around(j).reduce((v,m,_,l)=>v+heightNow(m)/l.length,0),v=mode==4?0:clamp(mode==0?h+.25:mode==1?h-.25:mode==2?level:mode==3?(h+av)/2:h,.2,6);if(mode==4||Math.abs(v-C.h[j])>.04)askTerrain(j,v,mode==4?1:0);continue}
+if(mode==4){w=1;h=0;C.type[j]=GRASS;C.mix[j]=0}else if(mode==1&&w)continue;else{w=0;const av=around(j).reduce((v,m,_,l)=>v+(C.wet[m]?.2:C.ter[m]?C.h[m]:C.hr[m])/l.length,0);h=clamp(mode==0?h+.25:mode==1?h-.25:mode==2?level:mode==3?(h+av)/2:h,.2,6)}C.h[j]=h;C.wet[j]=w;C.ter[j]=1;devVer++}
 touch(j)}
 if(manualRemove.length){const rm=new Set(manualRemove);C.dev=(C.dev||[]).filter(v=>!rm.has(v[0]+','+v[1]))}
 if(wipe.size){const keep=v=>!wipe.has(v[0]+','+v[1]),d=(C.dev||[]).filter(keep),o=(C.ort||[]).filter(keep),k=(C.dev||[]).length-d.length+(C.ort||[]).length-o.length;if(k){C.dev=d;C.ort=o;zoneChanged=true;toast='Zone entfernt – Gebäude und Straßen bleiben stehen'}}
@@ -1506,7 +1546,7 @@ const pts=new Map(),cv=ren.domElement;let sx,sy,lx,ly,span,ang,my,multi,dragged,
 const local=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
 cv.oncontextmenu=e=>e.preventDefault();
 cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);if(firstPerson){fpPointer=e.pointerId;fpLastX=e.clientX;fpLastY=e.clientY;e.preventDefault();return}const p=local(e);pts.set(e.pointerId,p);
-if(pts.size==1){multi=dragged=false;lx=sx=p.x;ly=sy=p.y;turning=e.button==2;done.clear();U=null;cell=sel&&!turning?pick(p.x,p.y):-1;diagFrom=-1;diagLine=[];if(cell>=0&&diagTool()){diagFrom=cell;diagLine=[cell]}if(cell>=0){level=C.h[cell]||.2;if(sel.brush)paint(cell,0)}}else{multi=true;span=0;diagFrom=-1;diagLine=[]}};
+if(pts.size==1){multi=dragged=false;lx=sx=p.x;ly=sy=p.y;turning=e.button==2;done.clear();U=null;cell=sel&&!turning?pick(p.x,p.y):-1;diagFrom=-1;diagLine=[];if(cell>=0&&diagTool()){diagFrom=cell;diagLine=[cell]}if(cell>=0){level=C.wet[cell]?.2:heightNow(cell);if(sel.brush)paint(cell,0)}}else{multi=true;span=0;diagFrom=-1;diagLine=[]}};
 cv.onpointermove=e=>{if(firstPerson){if(fpPointer!==e.pointerId)return;const dx=e.clientX-fpLastX,dy=e.clientY-fpLastY;fpLastX=e.clientX;fpLastY=e.clientY;yaw-=dx*.0045;fpPitch=clamp(fpPitch-dy*.004,-.85,.85);return}if(!pts.has(e.pointerId))return;const p=local(e);pts.set(e.pointerId,p);
 if(pts.size>1){const[a,b]=[...pts.values()],s=Math.hypot(b.x-a.x,b.y-a.y),w=Math.atan2(b.y-a.y,b.x-a.x),y=(a.y+b.y)/2;
 if(span){dist=clamp(dist*span/(s||1),4,400);if(!flat){yaw+=Math.atan2(Math.sin(w-ang),Math.cos(w-ang));pitch=clamp(pitch+(y-my)/300,.3,1.5)}}span=s;ang=w;my=y;return}
@@ -1599,18 +1639,18 @@ btn('▶ Tempo',b=>{speed=speed==0?1:speed==1?3:0;b.textContent=['⏸ Pause','�
 const taxB=btn('',b=>{C.tax=C.tax>=18?5:C.tax+1;b.textContent=`Steuer ${C.tax} %`;hud()});
 btn('Tempo 50',b=>{limit={30:50,50:70,70:100,100:30}[limit];b.textContent='Tempo '+limit});
 btn('Straße: Normal',b=>{width=(width+1)%4;b.textContent='Straße: '+['Gasse','Normal','Breit','Allee'][width]});
-const center=()=>{job=null;sites.clear();rigs=[];walkers=[];workT=null;earth=[];cityKey='';roadTodo.clear();holds.clear();trip=null;parked=[];kerbSeen.clear();blastStop.clear();dusts=[];for(const d of debris){scene.remove(d.g);d.g.geometry.dispose()}debris=[];edgeVer='';guestCount=arrivals=0;tx=tz=C.n/2;cars=[];taxB.textContent=`Steuer ${C.tax} %`;toast='';hud()};
+const center=()=>{job=null;sites.clear();rigs=[];walkers=[];workT=null;earth=[];terraTodo.clear();cityKey='';roadTodo.clear();holds.clear();trip=null;parked=[];kerbSeen.clear();blastStop.clear();dusts=[];for(const d of debris){scene.remove(d.g);d.g.geometry.dispose()}debris=[];edgeVer='';guestCount=arrivals=0;tx=tz=C.n/2;cars=[];taxB.textContent=`Steuer ${C.tax} %`;toast='';hud()};
 {const t=()=>'Diagonale Straßen: '+(diagOn?'Ein':'Aus'),b=btn(t(),b=>{diagOn=!diagOn;store.set('diag',diagOn?'1':'0');b.textContent=t();b.className=diagOn?'on':'';toast=diagOn?'Straße oder Hauptstraße wählen und schräg ziehen':'';hud()});b.className=diagOn?'on':'';b.title='Ein: Beim Ziehen entsteht eine Linie im 45°-Winkel'}
 {const t=()=>'DZ-Diagonalen: '+(diagAI?'Ein':'Aus'),b=btn(t(),b=>{diagAI=!diagAI;store.set('diagAI',diagAI?'1':'0');b.textContent=t();b.className=diagAI?'on':''});b.className=diagAI?'on':'';b.title='Dürfen Developing Zones diagonale Straßen bauen?'}
 btn('🛣 Autobahn',()=>{sel=item(MAIN,0,'Autobahn',HWY);variant=0;surf=HWY;showTool();toast='Von einer Straße bis zum Kartenrand ziehen – dann kommen Gäste und Fernverkehr';hud()}).title='Autobahn als Linie bauen; rastet am Kartenrand ein';
 autoHwy=store.get('autoHwy')!='0';{const t=()=>'DZ-Autobahn: '+(autoHwy?'Ein':'Aus'),b=btn(t(),b=>{autoHwy=!autoHwy;store.set('autoHwy',autoHwy?'1':'0');b.textContent=t();b.className=autoHwy?'on':''});b.className=autoHwy?'on':'';b.title='Dürfen größere Developing Zones selbst eine Autobahn zum Kartenrand bauen?'}
-btn('Neue Karte',()=>{const b=dialog(`Neue Karte (überschreibt Spielstand ${slot})`),a=el('input',b),s=el('input',b);a.type='number';a.placeholder='Startgröße (ab 16, wächst beim Schieben)';s.placeholder='Seed (leer = Zufall)';
+btn('Neue Karte',()=>{const b=dialog(`Neue Karte (überschreibt Spielstand ${slot})`),a=el('input',b),s=el('input',b);a.type='number';a.placeholder='Startgröße (ab 16, wächst beim Schieben)';s.placeholder='Seed (leer = Zufall)';const hl=el('label',b,'Start-Autobahn quer über die Karte'),hc=el('input',hl);hl.style.cssText='display:flex;justify-content:space-between;align-items:center';hc.type='checkbox';hc.checked=startHwy;hc.onchange=()=>{startHwy=hc.checked;store.set('startHwy',startHwy?'1':'0')};
 el('button',b,'Erstellen',()=>{const t=s.value.trim(),num=!t?rand(100000):/^-?\d+$/.test(t)?+t:[...t].reduce((h,c)=>Math.imul(h,31)+c.charCodeAt(0)|0,0);create(+a.value||48,num);center();save(slot);close()});el('button',b,'Abbrechen',close)});
 btn('Spielstände',()=>{const b=dialog(`Spielstände (aktiv: ${slot})`);
 for(let k=1;k<=5;k++)el('button',b,'Speichern in '+k,()=>{slot=k;save(k);close();hud()});
 for(let k=1;k<=5;k++)el('button',b,'Laden aus '+k+(store.get('s'+k)?'':' (leer)'),()=>{save(slot);if(load(k)){slot=k;store.set('slot',k);center()}close()});
 el('button',b,'Schließen',close)});
-if(!load(slot))create(48,rand(100000));
+startHwy=store.get('startHwy')!='0';if(!load(slot))create(48,rand(100000));
 btn('⚙ Grafik',gfx);top$.prepend(el('button',top$,'↶ Rückgängig',undo));showDev=store.get('dz')!='0';{const zb=el('button',top$,'⬚ Zonen-Umriss',b=>{showDev=!showDev;store.set('dz',showDev?'1':'0');b.className=showDev?'on':''});zb.className=showDev?'on':'';top$.prepend(zb)}
 for(const[k,n]of[['t','⛰ Terrain'],['f','🌲 Waldpinsel'],['r','🎲 Zufallszone'],['n','🔧 Renovieren'],['e','🧽 Zonen-Radierer'],['o','📍 Ortszone'],['d','🏗 Developing Zone']])top$.prepend(el('button',top$,n,()=>{sel={brush:k,name:n,t:-1};showTool()}));
 center();resize();apply();showTool();requestAnimationFrame(frame);
