@@ -24,6 +24,7 @@ body.fp #fpHelp{display:block}
 #box{background:var(--bg);border-radius:14px;padding:14px;width:min(440px,92vw);max-height:80%;overflow:auto;display:flex;flex-direction:column;gap:8px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.grid button{white-space:normal;font-size:12px;padding:6px}.grid img{width:100%}
 #dem{display:flex;flex-wrap:wrap;gap:2px 14px;padding:2px 12px;font-size:12px}#dem i{display:inline-block;position:relative;width:56px;height:8px;background:#0006;vertical-align:middle}#dem u{position:absolute;top:0;bottom:0}
+.district-label{position:absolute;transform:translate(-50%,-50%);z-index:3;pointer-events:none;white-space:nowrap;padding:3px 7px;border-radius:6px;border:1px solid currentColor;background:#10202bd9;color:#fff;font-size:11px;font-weight:700;letter-spacing:.1px;text-shadow:0 1px 2px #000;box-shadow:0 1px 5px #0007}
 </style></head><body>
 <div id="hud"></div><div id="dem"></div><div class="bar" id="top"></div><div id="view"><div id="fpControls" aria-label="Bewegungssteuerung"><button data-dir="w" style="grid-area:1/2" aria-label="Vorwärts">▲</button><button data-dir="a" style="grid-area:2/1" aria-label="Links">◀</button><button data-dir="d" style="grid-area:2/3" aria-label="Rechts">▶</button><button data-dir="s" style="grid-area:3/2" aria-label="Rückwärts">▼</button></div><div id="fpHelp">Maus ziehen · WASD / Pfeiltasten zum Laufen · Esc zum Beenden</div></div>
 <div id="bp"></div>
@@ -39,14 +40,21 @@ const rand=n=>Math.random()*n|0,clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function rng(s){return()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
 
 /* ---------- Stadt ---------- */
-let C={},changed=new Set(),dirty=true,cars=[],ST=null,recalc=false,showDev=true,devM=null,ortM=null,devKey='',devRef=null,ortRef=null,devVer=0,devTileCache=new Set(),devTileCacheVer=-1,ortTileCache=new Set(),ortTileCacheVer=-1;
+let C={},changed=new Set(),dirty=true,cars=[],ST=null,recalc=false,showDev=true,devM=null,ortM=null,devKey='',devRef=null,ortRef=null,devVer=0,devTileCache=new Set(),devTileCacheVer=-1,ortTileCache=new Set(),ortTileCacheVer=-1,roadVer=0,roadCacheVer=-1,roadNetworkCache=null,villageCacheVer=-1,villageCache=new Map(),villageCenterCache=new Map(),villageIncomeCache=new Map();
+// Sichtbare, zusammenhängende Stadtgebiete der Development Zones.
+let districtPlanKey='',districtOwnerByTile=new Int32Array(0),districtTypeByTile=new Uint8Array(0),districtAreas=[],districtPlannedVillages=new Set(),districtRenderVersion=0,districtAreaSeq=1;
 function run(g){let r;while(!(r=g.next()).done);return r.value}
 function*quick(){yield*powerG();yield*statsG();people=ST.pop;hud()}
 function lat(x,y,s){let k=Math.imul(x,374761393)+Math.imul(y,668265263)+Math.imul(C.seed+s,1274126177)|0;k=Math.imul(k^k>>>13,1103515245);return(k>>>16)/65535}
 function noise(i,sc,s){const x=(i%C.n-C.off)/sc,y=((i/C.n|0)-C.off)/sc,a=Math.floor(x),b=Math.floor(y),fx=x-a,fy=y-b;
 return(lat(a,b,s)*(1-fx)+lat(a+1,b,s)*fx)*(1-fy)+(lat(a,b+1,s)*(1-fx)+lat(a+1,b+1,s)*fx)*fy}
+// Stadtgebiete bekommen echte zusammenhängende Flächen. Die Zuordnung wechselt in Planungsphasen.
+const districtNoiseOf=i=>{const phase=Math.floor(C.day/45),v=noise(i,5,810+phase*37);return v<.19?'green':v<.34?'wind':v<.53?'industry':v<.76?'commercial':'residential'};
+const DISTRICT_CODES=[null,'green','wind','industry','commercial','residential'];
+const districtOf=i=>DISTRICT_CODES[districtTypeByTile[i]]||districtNoiseOf(i);
+const DISTRICT_META={green:{name:'Grünfläche',color:0x42A85A,css:'#42A85A'},wind:{name:'Windpark',color:0x4CA3DF,css:'#4CA3DF'},industry:{name:'Industrie',color:0xC17B4B,css:'#C17B4B'},commercial:{name:'Gewerbe',color:0xE2B746,css:'#E2B746'},residential:{name:'Wohngebiet',color:0xA78BDF,css:'#A78BDF'}};
 const natural=i=>!C.wet[i]&&noise(i,9,3)>.62?FOREST:GRASS;
-function gen(n,seed,off){Object.assign(C,{n,seed,off});devTileCacheVer=ortTileCacheVer=-1;for(const k of['type','lvl','vr','wid','wet','pow','ter'])C[k]=new Uint8Array(n*n);C.mix=new Uint32Array(n*n);C.h=new Float32Array(n*n);
+function gen(n,seed,off){Object.assign(C,{n,seed,off});devVer++;devTileCacheVer=ortTileCacheVer=-1;roadVer++;roadCacheVer=-1;villageCacheVer=-1;villageIncomeCache.clear();for(const k of['type','lvl','vr','wid','wet','pow','ter'])C[k]=new Uint8Array(n*n);C.mix=new Uint32Array(n*n);C.h=new Float32Array(n*n);
 for(let i=0;i<n*n;i++){const v=noise(i,12,0)*.75+noise(i,4,1)*.25;C.wet[i]=v<.31||Math.abs(noise(i,28,2)-.5)<.018;C.h[i]=C.wet[i]?0:Math.floor(Math.max(0,v-.48)**1.5*60)/4+.2;C.type[i]=natural(i)}
 dirty=true;cars=[];ST=null}
 function create(size,seed){Object.assign(C,{money:30000,day:0,tax:10,dev:[],ort:[],vil:{},purse:{}});gen(clamp(size,16,1024),seed,0)}
@@ -60,9 +68,10 @@ function inDevZone(i){if(devTileCacheVer!==devVer){devTileCache.clear();const n=
 // Vom Spieler gesetzte Ortszonen sind reine Markierungen und werden von der Stadt-KI ausgelassen.
 function inManualZone(i){if(ortTileCacheVer!==devVer){ortTileCache.clear();const n=C.n,o=C.off;for(const[x,y]of C.ort||[]){const xx=x+o,yy=y+o;if(xx>=0&&yy>=0&&xx<n&&yy<n)ortTileCache.add(yy*n+xx)}ortTileCacheVer=devVer}return ortTileCache.has(i)}
 // Jedes Windrad schützt ein quadratisches Gebiet von 6 Tiles in jede Richtung.
-// Innerhalb davon sind nur Wald, Gras/Freifläche, Acker und weitere Windräder des Parks erlaubt.
+// Nur eigens markierte Windpark-Zufahrten dürfen als Wege in diesem Schutzgebiet liegen.
+const WIND_PATH=255;
 const windBuffer=i=>near(i,6,t=>t==WIND);
-function placementIssue(i,t){if(t==WIND&&nearOther(i,6,u=>u!==GRASS&&u!==FOREST&&u!==FARM&&u!==WIND))return 'Windrad braucht ein freies quadratisches 6-Tile-Gebiet (Wald und Felder sind erlaubt)';if(t!=WIND&&t!=GRASS&&t!=FOREST&&t!=FARM&&windBuffer(i))return 'Windrad-Schutzgebiet: Im quadratischen Umkreis von 6 Tiles sind nur Wald und Felder erlaubt';if(industry(t)&&nearOther(i,1,home))return 'Industrie braucht mindestens ein Feld Abstand zu Wohngebieten';if(home(t)&&nearOther(i,1,industry))return 'Wohngebiete brauchen mindestens ein Feld Abstand zur Industrie';return ''}
+function placementIssue(i,t,windAccess=false){if(t==WIND&&nearOther(i,2,u=>u==WIND))return 'Windräder brauchen mindestens 3 Tiles Abstand voneinander';if(t==WIND&&nearOtherIndex(i,6,(j,u)=>u!==GRASS&&u!==FOREST&&u!==FARM&&u!==WIND&&!(road(u)&&C.mix[j]===WIND_PATH)))return 'Windrad braucht ein freies quadratisches 6-Tile-Gebiet (Wald und Felder sind erlaubt)';if(t!=WIND&&t!=GRASS&&t!=FOREST&&t!=FARM&&windBuffer(i)&&!(windAccess&&road(t)))return 'Windrad-Schutzgebiet: Im quadratischen Umkreis von 6 Tiles sind nur Wald und Felder sowie markierte Windpark-Zufahrten erlaubt';if(industry(t)&&nearOther(i,1,home))return 'Industrie braucht mindestens ein Feld Abstand zu Wohngebieten';if(home(t)&&nearOther(i,1,industry))return 'Wohngebiete brauchen mindestens ein Feld Abstand zur Industrie';return ''}
 const key=i=>(i/C.n/4|0)*100000+(i%C.n/4|0);
 function touch(i){changed.add(key(i));for(const m of around(i))changed.add(key(m))}
 function*statsG(){const T=C.type,n=T.length;let pop=0,jobs=0,ho=0,si=0,pa=0,up=0,developed=0,green=0,windCount=0;
@@ -83,7 +92,7 @@ const issue=placementIssue(i,t);if(issue){toast=issue;return}
 const l=road(t)?limit:0,v=t==ONEWAY?dir:road(t)?0:variant,W2=width+4*(road(t)?surf:0);
 if(old==t&&road(t)&&C.lvl[i]==l&&C.wid[i]==W2&&(t!=ONEWAY||C.vr[i]==v))return;
 const cost=D[t][1]*(t==WIND?FAC[wv(v)[1]]:1+(road(t)?surf%9:v>=128?(v-128)%9:0)*.1)*(wet?5:C.h[i]>2?3:1);if(moneyEnabled&&C.money<cost){toast='Nicht genug Geld';return}
-toast='';if(moneyEnabled)C.money-=cost;C.mix[i]=0;C.type[i]=t;C.lvl[i]=l;C.vr[i]=v;C.wid[i]=W2;touch(i);later()}
+toast='';if(moneyEnabled)C.money-=cost;C.mix[i]=0;C.type[i]=t;if(old!==t&&(road(old)||road(t)))roadVer++;C.lvl[i]=l;C.vr[i]=v;C.wid[i]=W2;touch(i);later()}
 let simT=0;function later(){clearTimeout(simT);simT=setTimeout(()=>{recalc=true},120)}
 let dem={r:0,c:0,i:0},cov=new Uint8Array(0),quota=[0,0,0,0];
 function*servicesG(){const n=C.n,T=C.type,V=new Uint8Array(n*n);let com=0,ind=0,z=0;const cnt=[0,0,0,0];
@@ -102,8 +111,8 @@ if(!C.pow[i]||C.tax>14||!near(i,2,road)){if(l&&!rand(10)){C.lvl[i]--;touch(i)}co
 const top=!tw.some(q=>Math.abs(q%n-i%n)<=8&&Math.abs((q/n|0)-(i/n|0))<=8)?1:home(t)&&near(i,3,t=>t==WORKS)?2:(c&3)==3?3:2;
 if(l<top&&left[g]>0&&rand(8+C.tax)<3+(c>>2&1)+(c>>3&1)){C.lvl[i]++;touch(i);left[g]-=home(t)?8:12}
 else if(l>1&&left[g]<-60&&!rand(40)){C.lvl[i]--;touch(i)}}
-yield*developG();if(C.type!==T)return;if(C.day%10==0){C.money+=(yield*statsG()).bal;payVillages();if(C.day%30==0)yield*saveG(slot)}}
-function put(i,t,acc=C,variantOverride=null){if(placementIssue(i,t))return false;const unlimited=acc!==C&&devFundsUnlimited(),freePlayer=acc===C&&!moneyEnabled;if(!unlimited&&!freePlayer&&acc.money<D[t][1])return false;if(!unlimited&&!freePlayer)acc.money-=D[t][1];C.type[i]=t;C.lvl[i]=road(t)?50:0;C.vr[i]=variantOverride??(road(t)?0:t==WIND?devWindVariant():NAMES[t]?.length?128+rand(NAMES[t].length):0);C.wid[i]=road(t)?1:0;C.mix[i]=0;touch(i);return true}
+yield*developG();if(C.type!==T)return;if(C.day%10==0){C.money+=(yield*statsG()).bal;yield*payVillagesG();if(C.day%30==0)yield*saveG(slot)}}
+function put(i,t,acc=C,variantOverride=null,windAccess=false){if(placementIssue(i,t,windAccess))return false;const oldType=C.type[i],unlimited=acc!==C&&devFundsUnlimited(),freePlayer=acc===C&&!moneyEnabled;if(!unlimited&&!freePlayer&&acc.money<D[t][1])return false;if(!unlimited&&!freePlayer)acc.money-=D[t][1];C.type[i]=t;if(oldType!==t&&(road(oldType)||road(t)))roadVer++;C.lvl[i]=road(t)?50:0;C.vr[i]=variantOverride??(road(t)?0:t==WIND?devWindVariant():NAMES[t]?.length?128+rand(NAMES[t].length):0);C.wid[i]=road(t)?1:0;C.mix[i]=0;touch(i);return true}
 const free=i=>!C.wet[i]&&(C.type[i]==GRASS||C.type[i]==FOREST);
 function*someG(L,f){for(let k=0;k<L.length;k++){if(!(k&63))yield;if(f(L[k]))return true}return false}
 /* ---------- Stadt-KI: organisches Wachstum in der Developing Zone ---------- */
@@ -122,12 +131,22 @@ if(!devFundsUnlimited()&&acc.money<path.length*D[ROAD][1]){toast='Dorfkasse reic
 for(const j of path)put(j,ROAD,acc);return true}
 for(const m of around(i)){if(!road(T[m])&&!pass(m))continue;const v=c+(road(T[m])?1:2+rand(5)+Math.round(Math.abs(C.h[m]-C.h[i])*8)+(zone(T[m])?12:0));if(v<(best.get(m)??1e9)){best.set(m,v);from.set(m,i);(Q[v]||(Q[v]=[])).push(m)}}}
 return false}
+// Jeder Windrad-Standort erhält eine eigene, markierte Zufahrt zum vorhandenen Straßennetz.
+// Die Zufahrt darf als einzige Ausnahme durch den 6-Tile-Schutzbereich führen.
+function*windAccessG(turbine,S,acc,reserve=0){const T=C.type,starts=around(turbine).filter(i=>S.has(i)&&(free(i)||road(T[i])));
+const direct=starts.find(i=>road(T[i]));if(direct!==undefined){if(C.mix[direct]!==WIND_PATH){C.mix[direct]=WIND_PATH;touch(direct)}return true}
+const from=new Map(),seen=new Set(),Q=[];for(const i of starts)if(free(i)&&!seen.has(i)){seen.add(i);from.set(i,-1);Q.push(i)}
+for(let h=0;h<Q.length;h++){if(!(h&255)){yield;if(C.type!==T)return false}const i=Q[h];
+if(around(i).some(q=>road(T[q]))){const path=[];for(let j=i;j>=0;j=from.get(j))path.push(j);const cost=path.length*D[ROAD][1];if(!devFundsUnlimited()&&acc.money<cost+reserve){toast='Dorfkasse reicht nicht für Windpark und Zufahrt';return false}
+for(let k=path.length-1;k>=0;k--){const j=path[k];if(!road(T[j])){if(!put(j,ROAD,acc,null,true))return false;C.mix[j]=WIND_PATH;touch(j)}}return true}
+for(const m of around(i))if(S.has(m)&&!seen.has(m)&&free(m)){seen.add(m);from.set(m,i);Q.push(m)}}return false}
 // Zusammenhängende Straßennetze, die die Zone berühren (größtes zuerst)
 function*netsG(starts){const T=C.type,seen=new Set(),nets=[];let k=0;
 for(const a of starts){if(seen.has(a))continue;const net=new Set([a]);seen.add(a);
 for(const i of net){if(!(++k&511)){yield;if(C.type!==T)return nets}for(const m of around(i))if(road(T[m])&&!net.has(m)){net.add(m);seen.add(m)}}
 nets.push(net)}
 return nets.sort((a,b)=>b.size-a.size)}
+function*roadNetworksG(T){if(roadCacheVer===roadVer&&roadNetworkCache)return roadNetworkCache;const allRoads=[];for(let i=0;i<T.length;i++){if(!(i&2047)){yield;if(C.type!==T)return{nets:[],roadComp:new Map()}}if(road(T[i]))allRoads.push(i)}const nets=yield*netsG(allRoads);if(C.type!==T)return{nets:[],roadComp:new Map()};const roadComp=new Map();for(let k=0;k<nets.length;k++){let j=0;for(const i of nets[k]){if(!(j++&1023)){yield;if(C.type!==T)return{nets:[],roadComp:new Map()}}roadComp.set(i,k)}}roadNetworkCache={nets,roadComp};roadCacheVer=roadVer;return roadNetworkCache}
 // Eine neue, geschwungene Gasse, die von einer vorhandenen Straße abzweigt
 function street(S,roads,acc){const T=C.type;
 for(let tries=0;tries<150;tries++){const o=roads[rand(roads.length)],d0=rand(4);let a=d0*Math.PI/2+(Math.random()-.5)*1.2,cur=o;
@@ -161,16 +180,27 @@ return{v:v+Math.random()*3,h,s,ind,wet,blocked}}
 /* ---------- Dörfer, Bedarf, Rückgängig ---------- */
 const DORF=['Lindenau','Birkenfeld','Eichstätt','Rosenthal','Talheim','Sonnberg','Weidenbach','Haselried','Ahornhof','Mühldorf','Steinfurt','Kirchbrunn','Erlenau','Buchenrode','Falkenried','Wiesental'];
 const vname=id=>C.vil?.[id]||DORF[(C.seed+id)%DORF.length]+(id>=DORF.length?' '+id:'');
-const villages=()=>{const m=new Map();for(const p of C.dev||[]){const x=p[0]+C.off,y=p[1]+C.off;if(x<0||y<0||x>=C.n||y>=C.n||inManualZone(y*C.n+x))continue;const id=p[2]||0;if(!m.has(id))m.set(id,[]);m.get(id).push(p)}return m};
+const villages=()=>{if(villageCacheVer===devVer)return villageCache;const m=new Map(),sum=new Map();for(const p of C.dev||[]){const x=p[0]+C.off,y=p[1]+C.off;if(x<0||y<0||x>=C.n||y>=C.n||inManualZone(y*C.n+x))continue;const id=p[2]||0;if(!m.has(id)){m.set(id,[]);sum.set(id,[0,0,0])}m.get(id).push(p);const a=sum.get(id);a[0]+=p[0];a[1]+=p[1];a[2]++}villageCache=m;villageCenterCache=new Map([...sum].map(([id,a])=>[id,[a[0]/a[2],a[1]/a[2]]]));villageCacheVer=devVer;villageIncomeCache.clear();return m};
+function resetDistrictPlan(){const key=[devVer,Math.floor(C.day/45),C.seed,C.n,C.off].join('|');if(key!==districtPlanKey){districtPlanKey=key;districtOwnerByTile=new Int32Array(C.n*C.n);districtTypeByTile=new Uint8Array(C.n*C.n);districtAreas=[];districtPlannedVillages=new Set();districtAreaSeq=1;districtRenderVersion++}}
+function districtEdge(v,x,z,y,d){const t=.025;if(d===0){const a=x+1;v.push(a-t,y,z,a+t,y,z,a+t,y,z+1,a-t,y,z,a+t,y,z+1,a-t,y,z+1)}else if(d===1){const a=z+1;v.push(x,y,a-t,x+1,y,a-t,x+1,y,a+t,x,y,a-t,x+1,y,a+t,x,y,a+t)}else if(d===2){v.push(x-t,y,z,x+t,y,z,x+t,y,z+1,x-t,y,z,x+t,y,z+1,x-t,y,z+1)}else{v.push(x,y,z-t,x+1,y,z-t,x+1,y,z+t,x,y,z-t,x+1,y,z+t,x,y,z+t)}}
+function*planDistrictsG(P,id){resetDistrictPlan();if(districtPlannedVillages.has(id))return;const T=C.type,n=C.n,valid=new Int32Array(P.length),newAreas=[];let len=0;for(let j=0;j<P.length;j++){if(!(j&511)){yield;if(C.type!==T)return}const p=P[j],x=p[0]+C.off,z=p[1]+C.off;if(x>=0&&z>=0&&x<n&&z<n)valid[len++]=z*n+x}if(!len)return;
+const count=Math.max(1,Math.min(22,Math.ceil(len/38))),centers=[],minDist=new Float64Array(len);minDist.fill(Infinity);let seedIndex=Math.floor(lat(id,len,2401)*len);
+for(let k=0;k<count;k++){const ci=valid[seedIndex],cx=ci%n-C.off,cz=(ci/n|0)-C.off;centers.push(ci);let best=-1,bestDist=-1;for(let j=0;j<len;j++){if(!(j&1023)){yield;if(C.type!==T)return}const pi=valid[j],dx=pi%n-C.off-cx,dz=(pi/n|0)-C.off-cz,d=dx*dx+dz*dz;if(d<minDist[j])minDist[j]=d;if(k<count-1&&minDist[j]>bestDist){bestDist=minDist[j];best=j}}if(k<count-1)seedIndex=best>=0?best:(seedIndex+1)%len}
+const groups=Array.from({length:count},()=>[]);for(let j=0;j<len;j++){if(!(j&1023)){yield;if(C.type!==T)return}const pi=valid[j];let best=0,bd=Infinity;for(let k=0;k<centers.length;k++){const ci=centers[k],dx=pi%n-ci%n,dz=(pi/n|0)-(ci/n|0),d=dx*dx+dz*dz;if(d<bd){bd=d;best=k}}groups[best].push(pi)}
+const phase=Math.floor(C.day/45);for(let k=0;k<groups.length;k++){const cells=groups[k];if(!cells.length)continue;const ci=centers[k],cx=ci%n-C.off,cz=(ci/n|0)-C.off,v=lat(cx+id*17,cz-k*13,810+phase*37+id*101+k*29),type=v<.19?'green':v<.34?'wind':v<.53?'industry':v<.76?'commercial':'residential',area={id:districtAreaSeq++,villageId:id,type,label:DISTRICT_META[type].name,cells,edges:[],cx:0,cz:0};for(const pi of cells){area.cx+=pi%n-C.off+.5;area.cz+=(pi/n|0)-C.off+.5;districtOwnerByTile[pi]=area.id;districtTypeByTile[pi]=DISTRICT_CODES.indexOf(type)}area.cx/=cells.length;area.cz/=cells.length;districtAreas.push(area);newAreas.push(area)}
+// Grenzen einmal beim Planen vorberechnen, nicht in jedem Render-Frame.
+for(const area of newAreas){const verts=area.edges;for(let j=0;j<area.cells.length;j++){if(!(j&511)){yield;if(C.type!==T)return}const i=area.cells[j],x=i%n,z=i/n|0,y=base(i)+.12;for(let d=0;d<4;d++){const q=next(i,d),owner=q<0?0:districtOwnerByTile[q];if(owner===area.id)continue;if(owner&&q<i)continue;districtEdge(verts,x,z,y,d)}}}
+districtPlannedVillages.add(id);districtRenderVersion++}
 // Jedes Dorf hat eine eigene Kasse. Bei festem DZ-Budget erhält jede neue Zone den eingestellten Startbetrag.
 function purse(id){C.purse=C.purse||{};if(!C.purse[id]){let m;if(!moneyEnabled&&devFundingMode==='amount')m=devFundingAmount;else{m=clamp(C.money,0,5000);C.money-=m}C.purse[id]={money:m}}return C.purse[id]}
 // Steuern minus Unterhalt der Zone fließen in die Dorfkasse statt in die Stadtkasse
-function incomeOf(P){const d=demandOf(P);let up=0,ho=0,si=0,pa=0;for(const[x,y]of P){const t=C.type[(y+C.off)*C.n+x+C.off];up+=D[t][2];if(t==HOTEL)ho++;else if(t==SIGHT)si++;else if(t==PARK)pa++}
-const tax=Math.round((d.pop+d.jobs)*C.tax/10),tour=Math.round(Math.min(ho*80,si*200+pa*5)/4);return{tax,tour,up,bal:tax+tour-up|0}}
-function payVillages(){for(const[id,P]of villages()){const{bal}=incomeOf(P);if(devFundsUnlimited())continue;purse(id).money+=bal;C.money-=bal}}
-function demandOf(P){let pop=0,jobs=0,com=0,ind=0,developed=0,green=0,wind=0;for(const[x,y]of P){const i=(y+C.off)*C.n+x+C.off,t=C.type[i],l=C.lvl[i];if(greenTile(t))green++;if(t==WIND)wind++;if(!zone(t))continue;developed++;
+function*incomeG(P){const d=yield*demandG(P);let up=0,ho=0,si=0,pa=0;for(let j=0;j<P.length;j++){if(!(j&255))yield;const[x,y]=P[j],t=C.type[(y+C.off)*C.n+x+C.off];up+=D[t][2];if(t==HOTEL)ho++;if(t==SIGHT)si++;if(t==PARK)pa++}const tax=Math.round((d.pop+d.jobs)*C.tax/10),tour=Math.round(Math.min(ho*80,si*200+pa*5)/4);return{tax,tour,up,bal:tax+tour-up|0}}
+function incomeOf(P){return run(incomeG(P))}
+function*payVillagesG(){for(const[id,P]of villages()){const e=yield*incomeG(P);villageIncomeCache.set(id,e);if(!devFundsUnlimited()){purse(id).money+=e.bal;C.money-=e.bal}}}
+function*demandG(P){let pop=0,jobs=0,com=0,ind=0,developed=0,green=0,wind=0;for(let j=0;j<P.length;j++){if(!(j&255))yield;const[x,y]=P[j],i=(y+C.off)*C.n+x+C.off,t=C.type[i],l=C.lvl[i];if(greenTile(t))green++;if(t==WIND)wind++;if(!zone(t))continue;developed++;
 if(home(t))pop+=l*[10,6,8][t-ROW];else{jobs+=l*[5,7,3,8][t-SHOP];if(t==SHOP)com+=l*5;else if(t==HARBOR)com+=l*8;else ind+=l*(t==WORKS?7:3)}}
 const d=v=>Math.round(clamp(v*2-(C.tax-10)*6,-100,100)),greenPct=developed?Math.min(100,Math.round(green*800/developed)):100,greenPenalty=Math.round(Math.max(0,80-greenPct)*.6);return{pop,jobs,green,greenPct,wind,r:d(jobs+30-pop*.6-greenPenalty),c:d(pop*.25+8-com),i:d(pop*.35+12-ind)}}
+function demandOf(P){return run(demandG(P))}
 const UK=['type','lvl','vr','wid','mix','h','wet','ter'],undos=[];let U=null,vid=0,labelKey='',labels=[];
 // Undo-Aufzeichnung nur für tatsächlich betroffene Felder statt die gesamte Karte zu kopieren.
 function rec(fn,indices=[]){const T=C.type,money=C.money,before=new Map();
@@ -186,7 +216,7 @@ if(!U){U={T,cells:new Map(),money:0,dev:null,ort:null};undos.push(U);if(undos.le
 for(const[i,old]of hit)if(!U.cells.has(i))U.cells.set(i,old);
 U.money+=money-C.money;if(devChanged&&!U.dev)U.dev=zonesBefore.dev;if(ortChanged&&!U.ort)U.ort=zonesBefore.ort}
 function undo(){const u=undos.pop();U=null;if(!u||u.T!==C.type){toast='Nichts zum Rückgängigmachen';undos.length=0;return}
-for(const[i,v]of u.cells){UK.forEach((k,j)=>C[k][i]=v[j]);touch(i)}C.money+=u.money;if(u.dev)C.dev=u.dev;if(u.ort)C.ort=u.ort;devVer++;later();toast='Rückgängig gemacht'}
+for(const[i,v]of u.cells){UK.forEach((k,j)=>C[k][i]=v[j]);touch(i)}if(u.cells.size)roadVer++;C.money+=u.money;if(u.dev)C.dev=u.dev;if(u.ort)C.ort=u.ort;devVer++;later();toast='Rückgängig gemacht'}
 function villageInfo(id){const P=villages().get(id);if(!P)return;const b=dialog('Dorf'),d=demandOf(P),inp=el('input',b);inp.value=vname(id);inp.onchange=()=>{(C.vil=C.vil||{})[id]=inp.value.trim();labelKey=''};
 el('div',b,`${d.pop} Einwohner · ${d.jobs} Arbeitsplätze · ${P.length} Felder`);el('div',b,`Grünflächen: ${d.greenPct} % ${d.greenPct<80?'⚠ zu wenig':'✓'} · ${d.green} Grünfelder · Windräder: ${d.wind}`);
 for(const[n,v,col]of[['Wohnen',d.r,'#6a4'],['Gewerbe',d.c,'#48c'],['Industrie',d.i,'#c93']]){el('div',b,`${n}: ${v>0?'+':''}${v}`);const bar=el('div',b);bar.style.cssText=`height:8px;border-radius:4px;background:${col};width:${Math.max(2,Math.abs(v))}%;opacity:${v>0?1:.35}`}
@@ -196,13 +226,16 @@ el('div',b,`${unlimited?'Unbegrenztes Baubudget aktiv · ':''}Einkommen alle 10 
 if(!unlimited){el('button',b,'+1000 € aus der Stadtkasse',()=>move(1000));el('button',b,'1000 € an die Stadt zurück',()=>move(-1000));}
 el('button',b,'Schließen',()=>$('modal').style.display='none')}
 function drawLabels(){const k=[devVer,C.dev?.length,C.off,C.seed].join();if(k!=labelKey){labelKey=k;labels.forEach(l=>l.e.remove());labels=[];
-for(const[id,P]of villages()){const x=P.reduce((a,p)=>a+p[0],0)/P.length,y=P.reduce((a,p)=>a+p[1],0)/P.length,e=el('button',$('view'),vname(id),()=>villageInfo(id));e.style.cssText='position:absolute;transform:translate(-50%,-100%);white-space:nowrap;z-index:1';labels.push({e,x,y,id,P})}}
-for(const l of labels){const m=devFundsUnlimited()?'∞':Math.round(C.purse?.[l.id]?.money||0),key=C.day+'|'+m+'|'+vname(l.id);if(key!=l.key){l.key=key;const v=incomeOf(l.P).bal;l.e.textContent=`${vname(l.id)} · ${m}${m==='∞'?'':' €'} (${v>0?'+':''}${v})` }
+for(const[id,P]of villages()){const[x,y]=villageCenterCache.get(id)||[0,0],e=el('button',$('view'),vname(id),()=>villageInfo(id));e.style.cssText='position:absolute;transform:translate(-50%,-100%);white-space:nowrap;z-index:1';labels.push({e,x,y,id,P})}}
+for(const l of labels){const m=devFundsUnlimited()?'∞':Math.round(C.purse?.[l.id]?.money||0),key=C.day+'|'+m+'|'+vname(l.id);if(key!=l.key){l.key=key;const v=villageIncomeCache.get(l.id)?.bal??0;l.e.textContent=`${vname(l.id)} · ${m}${m==='∞'?'':' €'} (${v>0?'+':''}${v})` }
 const x=l.x+C.off+.5,z=l.y+C.off+.5,v=new THREE.Vector3(x,base((z|0)*C.n+(x|0))+1,z).project(cam);l.e.style.display=showNames&&v.z<1&&Math.abs(v.x)<1&&Math.abs(v.y)<1?'':'none';l.e.style.left=(v.x+1)*W/2+'px';l.e.style.top=(1-v.y)*H/2+'px'}}
 function*idleG(){const T=C.type;yield*powerG();if(C.type!==T)return;yield*servicesG();if(C.type!==T)return;yield*developG()}
-function*developG(){const T=C.type,V=villages();
+function*developG(){const T=C.type,V=villages();resetDistrictPlan();
 for(const id in C.purse||{})if(!V.has(+id)){C.money+=C.purse[id].money;delete C.purse[id]}
-for(const[id,P]of V){yield*villageG(P,purse(id));if(C.type!==T)return}}
+if(!V.size)return;
+// Straßenzusammenhänge werden nur neu berechnet, wenn sich das Straßennetz geändert hat.
+const{nets,roadComp}=yield*roadNetworksG(T);if(C.type!==T)return;
+for(const[id,P]of V){yield*planDistrictsG(P,id);if(C.type!==T)return;yield*villageG(P,purse(id),nets,roadComp,id);if(C.type!==T)return}}
 // Developing Zones dürfen eigene Bauflächen planieren und unpassende Bauwerke abreißen.
 // Die Helfer arbeiten ausschließlich auf Feldern innerhalb der jeweiligen Zone.
 function gradeZoneSite(i,S){const n=C.n,x=i%n,y=i/n|0,cells=[];
@@ -214,18 +247,20 @@ return changedTerrain}
 function demolishZoneItem(i,acc){const t=C.type[i];if(t==GRASS||t==FOREST||greenTile(t)||road(t))return false;
 if(acc&&Number.isFinite(acc.money))acc.money+=Math.round((D[t]?.[1]||0)*.15);
 C.type[i]=GRASS;C.lvl[i]=0;C.vr[i]=0;C.wid[i]=0;C.mix[i]=0;C.pow[i]=0;touch(i);return true}
-function*villageG(P,acc){const n=C.n,T=C.type,L=P.map(([x,y])=>(y+C.off)*n+x+C.off).filter(i=>i>=0&&i<n*n);if(!L.length)return;
-const need=demandOf(P);
+function*villageG(P,acc,nets,roadComp,id){const n=C.n,T=C.type,L=[];
+for(let j=0;j<P.length;j++){if(!(j&127)){yield;if(C.type!==T)return}const[x,y]=P[j],i=(y+C.off)*n+x+C.off;if(i>=0&&i<n*n)L.push(i)}if(!L.length)return;
+const need=yield*demandG(P);if(C.type!==T)return;
 const S=new Set(L),lots=[],roads=new Set(),built=[],windTiles=[],open={r:0,c:0,i:0};let dark=-1,greenCount=0,windCount=0,solarCount=0;
 for(let j=0;j<L.length;j++){if(!(j&127)){yield;if(C.type!==T)return}const i=L[j],t=T[i];
 if(road(t)){roads.add(i)}else for(const m of around(i))if(road(T[m]))roads.add(m);
-if(free(i)&&near(i,2,road)&&!windBuffer(i))lots.push(i);if(greenTile(t))greenCount++;if(t==WIND){windCount++;windTiles.push(i)}if(t==SOLAR)solarCount++;
+if(greenTile(t))greenCount++;if(t==WIND){windCount++;windTiles.push(i)}if(t==SOLAR)solarCount++;
 if(zone(t)){built.push(i);if(!C.lvl[i])open[home(t)?'r':t==SHOP||t==HARBOR?'c':'i']++;if(!C.pow[i])dark=i}}
-const all=[];for(let i=0;i<n*n;i++){if(!(i&2047)){yield;if(C.type!==T)return}if(road(T[i]))all.push(i)}
-const nets=yield*netsG(all);if(C.type!==T)return;
-const main=nets[0],local=nets.filter(net=>[...roads].some(i=>net.has(i)));
-// Zone hat noch keine Straße: an das größte Netz der Außenwelt anschließen, sonst Dorfkern anlegen
-if(!local.length){const f=L.filter(free);if(f.length&&!(main&&(yield*linkG(f,m=>main.has(m),acc))))put(f[f.length/2|0],ROAD,acc);return}
+// Freie Bauplätze erst nach Erfassung aller Windräder prüfen.
+for(let j=0;j<L.length;j++){if(!(j&127)){yield;if(C.type!==T)return}const i=L[j];if(free(i)&&near(i,2,road)&&(!windTiles.length||!windBuffer(i)))lots.push(i)}
+const localIds=new Set();for(const i of roads){const id=roadComp.get(i);if(id!==undefined)localIds.add(id)}
+const main=nets[0],local=[...localIds].map(id=>nets[id]);
+// Zone hat noch keine Straße: mit begrenzter Zahl von Startfeldern an das größte Netz anschließen.
+if(!local.length){const starts=[];const stride=Math.max(1,Math.ceil(L.length/64));for(let j=0;j<L.length;j+=stride){if(!(j&127)){yield;if(C.type!==T)return}const i=L[j];if(free(i))starts.push(i)}if(starts.length&&main){if(!(yield*linkG(starts,m=>main.has(m),acc)))put(starts[0],ROAD,acc)}else if(starts.length)put(starts[starts.length>>1],ROAD,acc);return}
 // getrennte Netze zuerst verbinden
 for(const net of local)if(net!==main)if(yield*linkG([...net],m=>main.has(m),acc))return;
 if(C.type!==T)return;
@@ -245,18 +280,30 @@ const greenNeed=Math.max(1,Math.ceil(built.length/8));if(built.length>=4&&greenC
 // Windparks: Die Zielgröße variiert pro Standort zwischen 2 und 8 Windrädern.
 // Ein markiertes Anker-Windrad speichert die Zielgröße in C.mix und hält sie auch nach Speichern/Laden stabil.
 // Das quadratische 6-Tile-Schutzgebiet gilt für alle Windräder; Wald, Gras/Freifläche und Acker bleiben erlaubt.
-const parkSet=new Set(windTiles),isOtherBuilt=(j,t)=>t!==GRASS&&t!==FOREST&&t!==FARM&&t!==WIND;
-let windSites=L.filter(i=>free(i)&&!C.wet[i]&&!nearOtherIndex(i,6,isOtherBuilt));
+const isOtherBuilt=(j,t)=>t!==GRASS&&t!==FOREST&&t!==FARM&&t!==WIND&&!(road(t)&&C.mix[j]===WIND_PATH);
+// Bestehende Windräder werden bei jedem Entwicklungszyklus an das Wegenetz angebunden.
+for(const w of windTiles){if(!(yield*windAccessG(w,S,acc))){yield;if(C.type!==T)return}}
+let parkWindTiles=[...windTiles];
+const spacedFromPark=i=>parkWindTiles.every(q=>cheb(i,q)>=3);
+// Maximal 600 räumlich verteilte Kandidaten prüfen; keine paarweise Vollsuche über die ganze Zone.
+const windSites=[],windStride=Math.max(1,Math.ceil(lots.length/600));
+for(let j=0;j<lots.length;j+=windStride){if(!(j&127)){yield;if(C.type!==T)return}const i=lots[j];if(!C.wet[i]&&spacedFromPark(i)&&!nearOtherIndex(i,6,isOtherBuilt))windSites.push(i)}
 let anchor=windTiles.find(i=>C.mix[i]>=2&&C.mix[i]<=8);
 if(anchor===undefined&&windTiles.length)anchor=windTiles[0];
-// Einen neuen Park nur dort beginnen, wo mindestens zwei Windrad-Standorte zusammenpassen.
-if(anchor===undefined&&windSites.length){const starts=windSites.filter(a=>windSites.some(q=>q!==a&&cheb(q,a)>=2&&cheb(q,a)<=5));if(starts.length)anchor=starts[rand(starts.length)]}
+// Für einen neuen Park genügt ein passendes Nachbarpaar im 3-bis-5-Tile-Abstand.
+if(anchor===undefined&&windSites.length){const windSiteSet=new Set(windSites);outerWind:for(const a of windSites){const ax=a%n,ay=a/n|0;for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){const d=Math.max(Math.abs(dx),Math.abs(dy));if(d<3||d>5)continue;const x=ax+dx,y=ay+dy;if(x<0||y<0||x>=n||y>=n)continue;const q=y*n+x;if(windSiteSet.has(q)){anchor=a;break outerWind}}}}
 let targetSize=anchor===undefined?0:(C.mix[anchor]>=2&&C.mix[anchor]<=8?C.mix[anchor]:windParkSize(anchor));
 if(windTiles.length&&!(C.mix[anchor]>=2&&C.mix[anchor]<=8)){C.mix[anchor]=targetSize;touch(anchor)}
 // Jede Zone bekommt gelegentlich die Chance auf einen Windpark (ca. 20 % pro Bauzyklus).
 // Sobald ein Park begonnen wurde, wird er in weiteren Zyklen fertiggestellt.
-const parkOpportunity=windCount>0||!rand(5);
-if(built.length>=5&&windCount<targetSize&&windSites.length>=2&&parkOpportunity){let added=0;for(let k=0;k<Math.min(2,targetSize-windCount)&&windSites.length;k++){if(!devFundsUnlimited()&&acc.money<D[WIND][1])break;const at=windCount===0&&added===0?windSites.indexOf(anchor):windSites.findIndex(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5);if(at<0)break;const i=windSites.splice(at,1)[0];if(put(i,WIND,acc)){added++;if(i===anchor){C.mix[i]=targetSize;touch(i)}windSites=windSites.filter(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5)}}if(added){toast=`Developing Zone hat einen Windpark mit bis zu ${targetSize} Windrädern begonnen (6-Tile-Schutzgebiet)`;return}}
+const parkOpportunity=windCount>0||(districtOf(anchor??L[0])==='wind'?!rand(2):!rand(5));
+if(built.length>=5&&windCount<targetSize&&windSites.length>=2&&parkOpportunity){let added=0;for(let k=0;k<Math.min(2,targetSize-windCount)&&windSites.length;k++){if(!devFundsUnlimited()&&acc.money<D[WIND][1])break;const at=windCount===0&&added===0?windSites.indexOf(anchor):windSites.findIndex(q=>cheb(q,anchor)>=3&&cheb(q,anchor)<=5&&parkWindTiles.every(w=>cheb(q,w)>=3));if(at<0)break;const i=windSites.splice(at,1)[0];
+if(!(yield*windAccessG(i,S,acc,D[WIND][1])))break;
+if(put(i,WIND,acc)){added++;parkWindTiles.push(i);if(i===anchor){C.mix[i]=targetSize;touch(i)}windSites=windSites.filter(q=>free(q)&&!C.wet[q]&&parkWindTiles.every(w=>cheb(q,w)>=3)&&!nearOtherIndex(q,6,isOtherBuilt))}}
+if(added){toast=`Developing Zone hat einen Windpark mit bis zu ${targetSize} Windrädern und eigenen Zufahrten begonnen`;return}}
+// Grünflächen-Distrikte erhalten Parks/Wald; die Zuordnung wird mit den Planungsphasen neu berechnet.
+let greenDistrictLot=-1;if(built.length>=3&&!rand(4)&&(devFundsUnlimited()||acc.money>=D[PARK][1]))for(let j=0;j<Math.min(lots.length,1200);j++){if(!(j&127)){yield;if(C.type!==T)return}const q=lots[j];if(districtOf(q)==='green'&&!nearOther(q,1,industry)){greenDistrictLot=q;break}}
+if(greenDistrictLot>=0){put(greenDistrictLot,PARK,acc);toast='Developing Zone hat ein Grünflächengebiet erweitert';return}
 // Solarflächen begrenzen: höchstens zwei je Zone und maximal eine je zwölf bebaute Felder.
 const solarLimit=Math.min(2,Math.floor(built.length/12));
 if(solarCount>solarLimit){const excess=L.find(i=>T[i]==SOLAR);if(excess!==undefined&&demolishZoneItem(excess,acc)){toast='Developing Zone hat überschüssige Solaranlagen entfernt';return}}
@@ -265,13 +312,20 @@ if(dark>=0&&lots.length&&solarCount<solarLimit){put(take(lots.reduce((a,b)=>cheb
 if(built.length>=8&&lots.length)for(const[t,r]of[[TOWER,8],[POLICE,9],[FIRE,9],[HOSP,12],[CHURCH,12],[PARK,5]]){
 const i=lots[rand(lots.length)];let c=0;each(i,4,u=>{if(home(u))c++});if(c>=5&&!near(i,r,u=>u==t)){put(take(i),t,acc);return}}
 const want=['r','c','i'].filter(g=>need[g]>0&&open[g]<4).sort((a,b)=>need[b]-need[a]);
+// Die Development Zone wird in weiche, zusammenhängende Nutzungsgebiete gegliedert.
+// Der Planungszyklus wechselt regelmäßig: Wohn-, Gewerbe-, Industrie-, Grün- und Windbereiche
+// können sich dadurch im Laufe der Zeit verschieben, ohne manuelle Ortszonen anzutasten.
+const districtScore=(i,g)=>{const d=districtOf(i);return d===(g==='r'?'residential':g==='c'?'commercial':'industry')?3:d==='green'?-2:d==='wind'?-1:0};
 // Anpassen: leere Bauplätze ohne Bedarf auf die gefragteste Nutzung umwidmen
 const top=['r','c','i'].sort((a,b)=>need[b]-need[a])[0],cat=t=>home(t)?'r':t==SHOP||t==HARBOR?'c':'i';
 if(need[top]>0){const i=built.find(i=>!C.lvl[i]&&cat(C.type[i])!=top&&need[cat(C.type[i])]<=0);if(i!==undefined)put(i,top=='r'?ROW:top=='c'?SHOP:WORKS,acc)}
 if(!want.length)return;
 if(lots.length<45&&main.size)street(S,[...roads].filter(i=>main.has(i)),acc);
-for(let k=0;k<2&&lots.length;k++){const g=want[k%want.length],candidates=lots.filter(q=>g=='r'?!nearOther(q,1,industry):g=='i'?!nearOther(q,1,home):true);if(!candidates.length)continue;let i,b;
-for(let s=0;s<Math.min(40,candidates.length);s++){const q=candidates[rand(candidates.length)],r=rate(q,g);if(!b||r.v>b.v){i=q;b=r}}
+for(let k=0;k<2&&lots.length;k++){let g=want[k%want.length];
+// Eine repräsentative passende Fläche reicht zur Lenkung; keine vollständige Filterkopie.
+for(let j=0;j<Math.min(lots.length,512);j++){if(!(j&127)){yield;if(C.type!==T)return}const q=lots[j];if(districtScore(q,g)>0){g=['r','c','i'].sort((a,b)=>districtScore(q,b)-districtScore(q,a))[0];break}}
+const candidates=[];for(let j=0;j<lots.length&&candidates.length<512;j++){if(!(j&127)){yield;if(C.type!==T)return}const q=lots[j];if(g=='r'?!nearOther(q,1,industry):g=='i'?!nearOther(q,1,home):true)candidates.push(q)}if(!candidates.length)continue;let i,b;
+for(let s=0;s<Math.min(40,candidates.length);s++){const q=candidates[rand(candidates.length)],r=rate(q,g);r.v+=districtScore(q,g)*18;if(!b||r.v>b.v){i=q;b=r}}
 if(!b||b.blocked)continue;const t=g=='r'?(b.ind>2?POOR:b.s>2||b.h>20?MID:ROW):g=='c'?(b.wet?HARBOR:SHOP):WORKS;
 if(!placementIssue(i,t)&&(devFundsUnlimited()||acc.money>=D[t][1])){if(gradeZoneSite(i,S))toast='Developing Zone hat das Gelände für einen Bauplatz angepasst';put(take(i),t,acc)}}}
 const store={get:k=>{try{return localStorage.getItem('sw3d_'+k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem('sw3d_'+k,v);return true}catch(e){return false}}};
@@ -555,6 +609,7 @@ const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(1
 const mat=new THREE.MeshPhongMaterial({vertexColors:true,flatShading:true,side:THREE.DoubleSide,shininess:0});
 function lights(sc){sc.add(new THREE.HemisphereLight(0xCFE2F5,0x6E6048,.55));const s=new THREE.DirectionalLight(0xFFE6BC,.75);s.position.set(8,14,5);sc.add(s,s.target);return s}
 const scene=new THREE.Scene();{const c=document.createElement('canvas');c.width=2;c.height=256;const g=c.getContext('2d'),q=g.createLinearGradient(0,0,0,256);q.addColorStop(0,'#4F83BC');q.addColorStop(.55,'#93B8D8');q.addColorStop(1,'#C9DAE6');g.fillStyle=q;g.fillRect(0,0,2,256);scene.background=new THREE.CanvasTexture(c)}scene.fog=new THREE.Fog(SKY,25,60);
+const moving=new THREE.Mesh(new THREE.BufferGeometry(),mat);moving.frustumCulled=false;moving.castShadow=false;moving.receiveShadow=false;scene.add(moving);
 const sun=lights(scene);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.001;Object.assign(sun.shadow.camera,{left:-25,right:25,top:25,bottom:-25,far:60});sun.shadow.camera.updateProjectionMatrix();
 const persp=new THREE.PerspectiveCamera(45,1,.3,600),ortho=new THREE.OrthographicCamera(-1,1,1,-1,.3,600);
 const G={rd:10,fog:1,res:1,sh:1,det:1,cl:1};try{Object.assign(G,JSON.parse(store.get('gfx')))}catch(e){}
@@ -562,11 +617,13 @@ let cam=persp,tx=24,tz=24,dist=18,yaw=.6,pitch=.9,flat=store.get('flat')=='1',W=
 let firstPerson=false,fpPreviousFlat=false,fpPitch=0,fpPointer=null,fpLastX=0,fpLastY=0;const fpKeys=new Set();
 function resize(){W=view.clientWidth||1;H=view.clientHeight||1;ren.setSize(W,H)}
 new ResizeObserver(resize).observe(view);
-const chunks=new Map();let moving=null;
+const chunks=new Map();
 function drop(k){const c=chunks.get(k);if(c){scene.remove(c.mesh);c.mesh.geometry.dispose();chunks.delete(k)}}
 function sig(i,lod){let s=[lod,C.type[i],C.lvl[i],C.vr[i],C.wid[i],C.mix[i],C.pow[i],C.h[i],C.wet[i]].join();for(let d=0;d<4;d++){const j=next(i,d);if(j>=0)s+=','+C.type[j]+'.'+C.wet[j]+'.'+C.h[j]}return s}
 function join(list){const n=list.reduce((a,q)=>a+q.p.length,0),p=new Float32Array(n),c=new Float32Array(n);let o=0;for(const q of list){p.set(q.p,o);c.set(q.c,o);o+=q.p.length}
 const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('color',new THREE.BufferAttribute(c,3));const m=new THREE.Mesh(g,mat);m.castShadow=m.receiveShadow=true;return m}
+// Dynamische Objekte behalten eine GPU-Geometrie und aktualisieren nur deren Puffer.
+function uploadDynamic(mesh,m){const g=mesh.geometry;const put=(name,data)=>{let a=g.getAttribute(name);if(!a||a.array.length<data.length){let cap=Math.max(1024,a?a.array.length*2:1024);while(cap<data.length)cap*=2;a=new THREE.BufferAttribute(new Float32Array(cap),3);a.setUsage(THREE.DynamicDrawUsage);g.setAttribute(name,a)}a.array.set(data,0);a.needsUpdate=true;if(a.updateRange){a.updateRange.offset=0;a.updateRange.count=data.length}};put('position',m.p);put('color',m.c);g.setDrawRange(0,m.p.length/3)}
 function update(){let re=false;
 if(dirty){[...chunks.keys()].forEach(drop);changed.clear();dirty=false;people=stats().pop;re=true}
 if(changed.size){changed.forEach(k=>{const c=chunks.get(k);if(c)c.stale=true});changed.clear()}
@@ -580,36 +637,41 @@ for(const[,k,lod]of todo){const old=chunks.get(k),c={roads:[],anim:[],lod,parts:
 for(let z=z0;z<Math.min(C.n,z0+4);z++)for(let x=x0;x<Math.min(C.n,x0+4);x++){const i=z*C.n+x,sg=c.parts?sig(i,lod):'';let q=old?.parts?.get(i);
 if(!q||q.sg!==sg){const m=new M(),ro=[],an=[];m.grain=true;m.lod=lod;tile(i,m,C,flat,ro,an);q={sg,p:new Float32Array(m.p),c:new Float32Array(m.c),ro,an}}
 c.parts?.set(i,q);list.push(q);c.roads.push(...q.ro);c.anim.push(...q.an)}
-drop(k);c.mesh=join(list);c.mesh.castShadow=!lod;scene.add(c.mesh);chunks.set(k,c);re=true;if(performance.now()-t0>3)break}
+const mesh=join(list);mesh.castShadow=!lod;scene.add(mesh);if(old){scene.remove(old.mesh);old.mesh.geometry.dispose()}c.mesh=mesh;chunks.set(k,c);re=true;shadowDirty=true;if(performance.now()-t0>3)break}
 if(re){roads=[];anim=[];chunks.forEach(c=>{roads.push(...c.roads);anim.push(...c.anim)})}}
-let prev=0,tick_=0;
+let prev=0,tick_=0,shadowDirty=true,lastShadowRefresh=-120;
 const TG=new Map(),GC=new Map(),clouds=[];
 function geo(v,part){const k=v+'_'+part+'_'+flat;if(!GC.has(k)){const m=new M();rotor(m,0,flat?0:-spec(v).h,0,v,0,0,flat,part);GC.set(k,m.mesh(mat).geometry)}return GC.get(k)}
 function turbines(){const seen=new Set();for(const i of anim){if(C.type[i]!=WIND)continue;seen.add(i);const v=C.vr[i],k=v+'_'+flat,S=spec(v);let t=TG.get(i);
-if(!t||t.k!=k){if(t)scene.remove(t.g);const g=new THREE.Group(),R=new THREE.Mesh(geo(v,2),mat);if(!flat)g.add(new THREE.Mesh(geo(v,1),mat));g.add(R);g.children.forEach(c=>c.castShadow=true);scene.add(g);TG.set(i,t={g,R,k})}
+if(!t||t.k!=k){if(t)scene.remove(t.g);const g=new THREE.Group(),R=new THREE.Mesh(geo(v,2),mat);if(!flat)g.add(new THREE.Mesh(geo(v,1),mat));g.add(R);g.children.forEach(c=>c.castShadow=true);scene.add(g);TG.set(i,t={g,R,k});shadowDirty=true}
 t.g.position.set(i%C.n+.5,base(i)+(flat?0:S.h),(i/C.n|0)+.5);const a=spin*(1.25-S.j*.1)+i;if(flat)t.R.rotation.y=-a;else{t.g.rotation.y=-windDir;if(S.bk==5)t.R.rotation.y=-a*1.6;else t.R.rotation.z=a}}
-TG.forEach((t,i)=>{if(!seen.has(i)){scene.remove(t.g);TG.delete(i)}})}
+TG.forEach((t,i)=>{if(!seen.has(i)){scene.remove(t.g);TG.delete(i);shadowDirty=true}})}
 for(let k=0;k<6;k++){const m=new M();for(let j=0;j<7;j++)m.blob(j*.32+(j%3)*.1,7+(j%3)*.13,Math.sin(j*2.3+k)*.35,.3+((j+k)%3)*.1,j%3?0xF4F6F8:0xE3E9F0);const c=m.mesh(mat);c.castShadow=false;scene.add(c);clouds.push(c)}
 const devMat=new THREE.MeshBasicMaterial({color:0xFFE14D,side:THREE.DoubleSide,depthTest:false,fog:false});
 const ortMat=new THREE.MeshBasicMaterial({color:0x33E0D1,side:THREE.DoubleSide,depthTest:false,fog:false});
+const districtMaterials=Object.fromEntries(Object.entries(DISTRICT_META).map(([k,v])=>[k,new THREE.MeshBasicMaterial({color:v.color,side:THREE.DoubleSide,depthTest:false,fog:false,transparent:true,opacity:.96})]));
+let districtMeshes=[],districtMeshVersion=-1,districtLabelElements=[],districtLabelVersion=-1;
 function zoneOutlineMesh(L,material){const set=new Set(L.map(p=>p[0]+','+p[1])),v=[];
 for(const[a,b]of L){const x=a+C.off,z=b+C.off;if(x<0||z<0||x>=C.n||z>=C.n)continue;const y=base(z*C.n+x)+.08;for(let d=0;d<4;d++){if(set.has((a+DX[d])+','+(b+DY[d])))continue;
 const mx=x+.5+DX[d]*.47,mz=z+.5+DY[d]*.47,w=d%2?.5:.03,h=d%2?.03:.5;v.push(mx-w,y,mz-h,mx+w,y,mz-h,mx+w,y,mz+h,mx-w,y,mz-h,mx+w,y,mz+h,mx-w,y,mz+h)}}
 if(!v.length)return null;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));const mesh=new THREE.Mesh(g,material);mesh.renderOrder=9;mesh.frustumCulled=false;scene.add(mesh);return mesh}
+function rebuildDistrictMeshes(){for(const m of districtMeshes){scene.remove(m);m.geometry.dispose()}districtMeshes=[];const buckets={};for(const k of Object.keys(DISTRICT_META))buckets[k]=[];for(const area of districtAreas){const b=buckets[area.type];for(const v of area.edges)b.push(v)}for(const[k,v]of Object.entries(buckets)){if(!v.length)continue;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));const mesh=new THREE.Mesh(g,districtMaterials[k]);mesh.renderOrder=10;mesh.frustumCulled=false;scene.add(mesh);districtMeshes.push(mesh)}districtMeshVersion=districtRenderVersion}
+function drawDistrictLabels(){if(districtLabelVersion!==districtRenderVersion){districtLabelElements.forEach(e=>e.remove());districtLabelElements=[];const shown=districtAreas.slice(0,300);for(const area of shown){const e=el('div',$('view'));e.className='district-label';e.style.color=DISTRICT_META[area.type].css;districtLabelElements.push({e,area})}districtLabelVersion=districtRenderVersion}for(const q of districtLabelElements){const {area,e}=q,x=area.cx+C.off,z=area.cz+C.off,ix=clamp(x|0,0,C.n-1),iz=clamp(z|0,0,C.n-1),v=new THREE.Vector3(x,base(iz*C.n+ix)+1.4,z).project(cam);e.textContent=`${area.label} · ${vname(area.villageId)}`;e.style.display=showDistrictNames&&v.z<1&&Math.abs(v.x)<1&&Math.abs(v.y)<1?'':'none';e.style.left=(v.x+1)*W/2+'px';e.style.top=(1-v.y)*H/2+'px'}}
 function outline(){const k=[C.off,C.n,devVer,C.dev?.length,C.ort?.length,flat].join();
 if(k!=devKey||C.dev!==devRef||C.ort!==ortRef){devKey=k;devRef=C.dev;ortRef=C.ort;
 for(const m of[devM,ortM])if(m){scene.remove(m);m.geometry.dispose()}
 devM=zoneOutlineMesh(C.dev||[],devMat);ortM=zoneOutlineMesh(C.ort||[],ortMat)}
-if(devM)devM.visible=showDev;if(ortM)ortM.visible=showDev}
+if(districtMeshVersion!==districtRenderVersion)rebuildDistrictMeshes();
+if(devM)devM.visible=showDev;if(ortM)ortM.visible=showDev;for(const m of districtMeshes)m.visible=showDistrictLines}
 function frame(now){const dt=clamp((now-prev)/1000,0,.1);prev=now;time+=dt;if(firstPerson)moveFirstPerson(dt);weather(dt);if(!job&&recalc){recalc=false;job=quick()}if(job){const t0=performance.now();do{if(job.next().done){job=null;break}}while(performance.now()-t0<2)}if(wind>2)spin+=dt*wind*.35;update();
 const m=new M();traffic(dt,m);extras(anim.filter(i=>Math.abs(i%C.n-tx)+Math.abs((i/C.n|0)-tz)<dist+10),m,C,flat,windDir);
 turbines();outline();clouds.forEach((c,k)=>{const u=(k*13+time*wind*.04)%60-30;c.visible=!flat&&!!G.cl;c.position.set(tx-Math.sin(windDir)*u,0,tz+Math.cos(windDir)*u+(k*7%20)-10)});
-if(moving){scene.remove(moving);moving.geometry.dispose()}moving=m.mesh(mat);scene.add(moving);
+uploadDynamic(moving,m);
 if(firstPerson){cam=persp;persp.aspect=W/H;const ground=fpGroundY(),eye=ground+1.62,cp=Math.cos(fpPitch);persp.position.set(tx,eye,tz);persp.lookAt(tx-Math.sin(yaw)*cp,eye+Math.sin(fpPitch),tz-Math.cos(yaw)*cp)}
 else if(flat){const hh=dist*.414,a=W/H;cam=ortho;Object.assign(ortho,{left:-hh*a,right:hh*a,top:hh,bottom:-hh});ortho.position.set(tx,100,tz);ortho.up.set(0,0,-1);cam.lookAt(tx,0,tz)}
 else{cam=persp;persp.aspect=W/H;persp.position.set(tx+dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),tz+dist*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(tx,0,tz)}
 cam.updateProjectionMatrix();const nf=flat||!G.fog;scene.fog.near=nf?1e6:dist*1.4*G.fog;scene.fog.far=nf?2e6:dist*3.2*G.fog;persp.near=Math.max(.3,dist*.02);persp.far=ortho.far=C.n*3+1000;cam.updateProjectionMatrix();
-{const r=clamp(dist*1.1,8,40),c=sun.shadow.camera;if(c.right!=r){Object.assign(c,{left:-r,right:r,top:r,bottom:-r});c.updateProjectionMatrix()}}sun.position.set(tx+12,13,tz+6);sun.target.position.set(tx,0,tz);ren.shadowMap.needsUpdate=++tick_%6==0||tick_<3;ren.render(scene,cam);drawLabels();requestAnimationFrame(frame)}
+{const r=clamp(dist*1.1,8,40),c=sun.shadow.camera;if(c.right!=r){Object.assign(c,{left:-r,right:r,top:r,bottom:-r});c.updateProjectionMatrix();shadowDirty=true}}sun.position.set(tx+12,13,tz+6);sun.target.position.set(tx,0,tz);tick_++;const refreshShadow=tick_<=2||(shadowDirty&&tick_-lastShadowRefresh>=18)||tick_-lastShadowRefresh>=120;ren.shadowMap.needsUpdate=refreshShadow;if(refreshShadow){shadowDirty=false;lastShadowRefresh=tick_}ren.render(scene,cam);drawLabels();drawDistrictLabels();requestAnimationFrame(frame)}
 
 /* ---------- First-Person-Steuerung ---------- */
 function fpGroundY(){const x=clamp(Math.floor(tx),0,C.n-1),z=clamp(Math.floor(tz),0,C.n-1);return base(z*C.n+x)}
@@ -643,15 +705,17 @@ function pick(px,py){if(flat){const k=dist*.828/H,x=Math.floor(tx+(px-W/2)*k),z=
 const rc=new THREE.Raycaster();rc.setFromCamera({x:px/W*2-1,y:1-py/H*2},cam);const o=rc.ray.origin,d=rc.ray.direction;
 for(let s=0;s<1500;s+=.04+s*.002){const x=o.x+d.x*s,y=o.y+d.y*s,z=o.z+d.z*s;if(x>=0&&z>=0&&x<C.n&&z<C.n){const i=(z|0)*C.n+(x|0);if(y<=base(i))return i}}return -1}
 let size=3,mode=0,level=.2;const trees=new Set([0,6]),done=new Set(),MODES=['Anheben','Senken','Ebnen','Glätten','Wasser','Land'];
-function brush(i){const n=C.n,a=i%n,b=i/n|0,R=(size-1)/2,q=Math.ceil(R);let mask=0;trees.forEach(k=>mask|=1<<k);
+function brush(i){const n=C.n,a=i%n,b=i/n|0,R=(size-1)/2,q=Math.ceil(R);let mask=0,zoneChanged=false;const manualRemove=[];trees.forEach(k=>mask|=1<<k);
 if(sel.brush=='d'&&!done.size){const near1=(C.dev||[]).find(p=>Math.hypot(p[0]+C.off-a,p[1]+C.off-b)<=R+1.5);vid=near1?near1[2]||0:(C.dev||[]).reduce((m,p)=>Math.max(m,(p[2]||0)+1),0)}
 for(let z=Math.max(0,b-q);z<=Math.min(n-1,b+q);z++)for(let x=Math.max(0,a-q);x<=Math.min(n-1,a+q);x++){const j=z*n+x;if(Math.hypot(x-a,z-b)>R+.3||done.has(j))continue;done.add(j);const t=C.type[j];
 if(sel.brush=='r'){if(free(j))put(j,x%4==0||z%4==0?ROAD:[ROW,ROW,POOR,MID,MID,SHOP,SHOP,WORKS,PARK][rand(9)]);continue}
-if(sel.brush=='d'){if(inManualZone(j)){toast='Hier liegt eine nicht-autonome Ortszone';continue}const p=[x-C.off,z-C.off,vid],q=(C.dev=C.dev||[]).findIndex(q=>q[0]==p[0]&&q[1]==p[1]);if(devErase){if(q>=0)C.dev.splice(q,1)}else if(q<0)C.dev.push(p);toast=devErase?'Developing Zone verkleinert':'Developing Zone markiert';devVer++;continue}
-if(sel.brush=='o'){const p=[x-C.off,z-C.off],O=C.ort=C.ort||[],q=O.findIndex(q=>q[0]==p[0]&&q[1]==p[1]);if(devErase){if(q>=0)O.splice(q,1)}else if(q<0){O.push(p);C.dev=(C.dev||[]).filter(v=>v[0]!=p[0]||v[1]!=p[1])}toast=devErase?'Ortszone verkleinert':'Manuelle Ortszone markiert';devVer++;continue}
+if(sel.brush=='d'){if(inManualZone(j)){toast='Hier liegt eine nicht-autonome Ortszone';continue}const p=[x-C.off,z-C.off,vid],q=(C.dev=C.dev||[]).findIndex(q=>q[0]==p[0]&&q[1]==p[1]);if(devErase){if(q>=0){C.dev.splice(q,1);zoneChanged=true}}else if(q<0){C.dev.push(p);zoneChanged=true}toast=devErase?'Developing Zone verkleinert':'Developing Zone markiert';continue}
+if(sel.brush=='o'){const p=[x-C.off,z-C.off],O=C.ort=C.ort||[],q=O.findIndex(q=>q[0]==p[0]&&q[1]==p[1]);if(devErase){if(q>=0){O.splice(q,1);zoneChanged=true}}else if(q<0){O.push(p);manualRemove.push(p[0]+','+p[1]);zoneChanged=true}toast=devErase?'Ortszone verkleinert':'Manuelle Ortszone markiert';continue}
 if(sel.brush=='f'){if(!mask||C.wet[j]||(t!=GRASS&&t!=FOREST))continue;C.type[j]=FOREST;C.mix[j]=mask>>>0}
 else{let h=C.h[j],w=C.wet[j];if(mode==4){if(t!=GRASS&&t!=FOREST)continue;w=1;h=0;C.type[j]=GRASS;C.mix[j]=0}else if(mode==1&&w)continue;else{w=0;const av=around(j).reduce((v,m,_,l)=>v+C.h[m]/l.length,0);h=clamp(mode==0?h+.25:mode==1?h-.25:mode==2?level:mode==3?(h+av)/2:h,.2,6)}C.h[j]=h;C.wet[j]=w;C.ter[j]=1;devVer++}
-touch(j)}}
+touch(j)}
+if(manualRemove.length){const rm=new Set(manualRemove);C.dev=(C.dev||[]).filter(v=>!rm.has(v[0]+','+v[1]))}
+if(zoneChanged)devVer++}
 function brushIndices(i){if(!sel?.brush||sel.brush=='d'||sel.brush=='o')return[];const n=C.n,a=i%n,b=i/n|0,R=(size-1)/2,q=Math.ceil(R),out=[];
 for(let z=Math.max(0,b-q);z<=Math.min(n-1,b+q);z++)for(let x=Math.max(0,a-q);x<=Math.min(n-1,a+q);x++)if(Math.hypot(x-a,z-b)<=R+.3)out.push(z*n+x);return out}
 const paint=(i,d)=>{if(!sel)return;const indices=sel.brush?brushIndices(i):[i];rec(()=>{if(sel.brush)brush(i);else build(i,sel.t,d)},indices)};
@@ -734,6 +798,9 @@ const top$=$('top'),btn=(t,f)=>el('button',top$,t,f);
 let showNames=store.get('names')!='0';
 const namesB=btn('',()=>{showNames=!showNames;store.set('names',showNames?'1':'0');namesB.textContent='Ortsnamen: '+(showNames?'Ein':'Aus');namesB.className=showNames?'on':''});
 namesB.textContent='Ortsnamen: '+(showNames?'Ein':'Aus');namesB.className=showNames?'on':'';
+let showDistrictLines=store.get('districtLines')!='0',showDistrictNames=store.get('districtNames')!='0';
+const districtLinesB=btn('',()=>{showDistrictLines=!showDistrictLines;store.set('districtLines',showDistrictLines?'1':'0');districtLinesB.textContent='Gebietsgrenzen: '+(showDistrictLines?'Ein':'Aus');districtLinesB.className=showDistrictLines?'on':''});districtLinesB.textContent='Gebietsgrenzen: '+(showDistrictLines?'Ein':'Aus');districtLinesB.className=showDistrictLines?'on':'';
+const districtNamesB=btn('',()=>{showDistrictNames=!showDistrictNames;store.set('districtNames',showDistrictNames?'1':'0');districtNamesB.textContent='Gebietsnamen: '+(showDistrictNames?'Ein':'Aus');districtNamesB.className=showDistrictNames?'on':''});districtNamesB.textContent='Gebietsnamen: '+(showDistrictNames?'Ein':'Aus');districtNamesB.className=showDistrictNames?'on':'';
 let moneyEnabled=store.get('money')!='0';
 let devFundingMode=store.get('dzFundsMode')||'standard';if(!['standard','unlimited','amount'].includes(devFundingMode))devFundingMode='standard';
 let devFundingAmount=clamp(Number(store.get('dzFundsAmount'))||25000,0,1000000000);
