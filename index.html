@@ -32,14 +32,14 @@ const rand=n=>Math.random()*n|0,clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function rng(s){return()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
 
 /* ---------- Stadt ---------- */
-let C={},changed=new Set(),dirty=true,cars=[],ST=null,recalc=false,showDev=true,devM=null,devKey='',devRef=null,devVer=0;
+let C={},changed=new Set(),dirty=true,cars=[],ST=null,recalc=false,showDev=true,devM=null,devKey='',devRef=null,devVer=0,devTileCache=new Set(),devTileCacheVer=-1;
 function run(g){let r;while(!(r=g.next()).done);return r.value}
 function*quick(){yield*powerG();yield*statsG();people=ST.pop;hud()}
 function lat(x,y,s){let k=Math.imul(x,374761393)+Math.imul(y,668265263)+Math.imul(C.seed+s,1274126177)|0;k=Math.imul(k^k>>>13,1103515245);return(k>>>16)/65535}
 function noise(i,sc,s){const x=(i%C.n-C.off)/sc,y=((i/C.n|0)-C.off)/sc,a=Math.floor(x),b=Math.floor(y),fx=x-a,fy=y-b;
 return(lat(a,b,s)*(1-fx)+lat(a+1,b,s)*fx)*(1-fy)+(lat(a,b+1,s)*(1-fx)+lat(a+1,b+1,s)*fx)*fy}
 const natural=i=>!C.wet[i]&&noise(i,9,3)>.62?FOREST:GRASS;
-function gen(n,seed,off){Object.assign(C,{n,seed,off});for(const k of['type','lvl','vr','wid','wet','pow','ter'])C[k]=new Uint8Array(n*n);C.mix=new Uint32Array(n*n);C.h=new Float32Array(n*n);
+function gen(n,seed,off){Object.assign(C,{n,seed,off});devTileCacheVer=-1;for(const k of['type','lvl','vr','wid','wet','pow','ter'])C[k]=new Uint8Array(n*n);C.mix=new Uint32Array(n*n);C.h=new Float32Array(n*n);
 for(let i=0;i<n*n;i++){const v=noise(i,12,0)*.75+noise(i,4,1)*.25;C.wet[i]=v<.31||Math.abs(noise(i,28,2)-.5)<.018;C.h[i]=C.wet[i]?0:Math.floor(Math.max(0,v-.48)**1.5*60)/4+.2;C.type[i]=natural(i)}
 dirty=true;cars=[];ST=null}
 function create(size,seed){Object.assign(C,{money:30000,day:0,tax:10,dev:[],vil:{},purse:{}});gen(clamp(size,16,1024),seed,0)}
@@ -48,7 +48,10 @@ function next(i,d,S=C){const x=i%S.n+DX[d],y=(i/S.n|0)+DY[d];return x>=0&&y>=0&&
 const around=i=>[0,1,2,3].map(d=>next(i,d)).filter(m=>m>=0);
 function near(i,r,f){const n=C.n,a=i%n,b=i/n|0;for(let y=Math.max(0,b-r);y<=Math.min(n-1,b+r);y++)for(let x=Math.max(0,a-r);x<=Math.min(n-1,a+r);x++)if(f(C.type[y*n+x]))return true;return false}
 function nearOther(i,r,f){const n=C.n,a=i%n,b=i/n|0;for(let y=Math.max(0,b-r);y<=Math.min(n-1,b+r);y++)for(let x=Math.max(0,a-r);x<=Math.min(n-1,a+r);x++){const j=y*n+x;if(j!==i&&f(C.type[j]))return true}return false}
-function placementIssue(i,t){if(industry(t)&&nearOther(i,1,home))return 'Industrie braucht mindestens ein Feld Abstand zu Wohngebieten';if(home(t)&&nearOther(i,1,industry))return 'Wohngebiete brauchen mindestens ein Feld Abstand zur Industrie';return ''}
+function nearOtherIndex(i,r,f){const n=C.n,a=i%n,b=i/n|0;for(let y=Math.max(0,b-r);y<=Math.min(n-1,b+r);y++)for(let x=Math.max(0,a-r);x<=Math.min(n-1,a+r);x++){const j=y*n+x;if(j!==i&&f(j,C.type[j]))return true}return false}
+function inDevZone(i){if(devTileCacheVer!==devVer){devTileCache.clear();const n=C.n,o=C.off;for(const[x,y]of C.dev||[]){const xx=x+o,yy=y+o;if(xx>=0&&yy>=0&&xx<n&&yy<n)devTileCache.add(yy*n+xx)}devTileCacheVer=devVer}return devTileCache.has(i)}
+const windBuffer=i=>inDevZone(i)&&near(i,6,t=>t==WIND);
+function placementIssue(i,t){if(t==WIND&&inDevZone(i)&&nearOther(i,6,u=>u!==GRASS&&u!==FOREST&&u!==WIND))return 'Windpark braucht in der Development Zone 6 Tiles Abstand zu anderen Bauwerken';if(t!=WIND&&t!=GRASS&&windBuffer(i))return 'Windpark: In der Development Zone müssen 6 Tiles Abstand frei bleiben';if(industry(t)&&nearOther(i,1,home))return 'Industrie braucht mindestens ein Feld Abstand zu Wohngebieten';if(home(t)&&nearOther(i,1,industry))return 'Wohngebiete brauchen mindestens ein Feld Abstand zur Industrie';return ''}
 const key=i=>(i/C.n/4|0)*100000+(i%C.n/4|0);
 function touch(i){changed.add(key(i));for(const m of around(i))changed.add(key(m))}
 function*statsG(){const T=C.type,n=T.length;let pop=0,jobs=0,ho=0,si=0,pa=0,up=0,developed=0,green=0,windCount=0;
@@ -94,6 +97,8 @@ const free=i=>!C.wet[i]&&(C.type[i]==GRASS||C.type[i]==FOREST);
 function*someG(L,f){for(let k=0;k<L.length;k++){if(!(k&63))yield;if(f(L[k]))return true}return false}
 /* ---------- Stadt-KI: organisches Wachstum in der Developing Zone ---------- */
 const cheb=(a,b)=>Math.max(Math.abs(a%C.n-b%C.n),Math.abs((a/C.n|0)-(b/C.n|0)));
+// Zielgröße eines Windparks: 2 bis 8 Räder, stabil an den Weltkoordinaten des Ankerfelds festgemacht.
+const windParkSize=i=>2+Math.floor(lat(i%C.n-C.off,(i/C.n|0)-C.off,991)*7);
 const each=(i,r,f)=>{near(i,r,t=>{f(t);return false})};
 let devErase=false;
 // Baut einen lückenlosen Weg von den Startfeldern zu einer Zielstraße (wenig Steigung, leicht gewunden)
@@ -189,10 +194,10 @@ if(acc&&Number.isFinite(acc.money))acc.money+=Math.round((D[t]?.[1]||0)*.15);
 C.type[i]=GRASS;C.lvl[i]=0;C.vr[i]=0;C.wid[i]=0;C.mix[i]=0;C.pow[i]=0;touch(i);return true}
 function*villageG(P,acc){const n=C.n,T=C.type,L=P.map(([x,y])=>(y+C.off)*n+x+C.off).filter(i=>i>=0&&i<n*n);if(!L.length)return;
 const need=demandOf(P);
-const S=new Set(L),lots=[],roads=new Set(),built=[],open={r:0,c:0,i:0};let dark=-1,greenCount=0,windCount=0,solarCount=0;
+const S=new Set(L),lots=[],roads=new Set(),built=[],windTiles=[],open={r:0,c:0,i:0};let dark=-1,greenCount=0,windCount=0,solarCount=0;
 for(let j=0;j<L.length;j++){if(!(j&127)){yield;if(C.type!==T)return}const i=L[j],t=T[i];
 if(road(t)){roads.add(i)}else for(const m of around(i))if(road(T[m]))roads.add(m);
-if(free(i)&&near(i,2,road))lots.push(i);if(greenTile(t))greenCount++;if(t==WIND)windCount++;if(t==SOLAR)solarCount++;
+if(free(i)&&near(i,2,road)&&!windBuffer(i))lots.push(i);if(greenTile(t))greenCount++;if(t==WIND){windCount++;windTiles.push(i)}if(t==SOLAR)solarCount++;
 if(zone(t)){built.push(i);if(!C.lvl[i])open[home(t)?'r':t==SHOP||t==HARBOR?'c':'i']++;if(!C.pow[i])dark=i}}
 const all=[];for(let i=0;i<n*n;i++){if(!(i&2047)){yield;if(C.type!==T)return}if(road(T[i]))all.push(i)}
 const nets=yield*netsG(all);if(C.type!==T)return;
@@ -212,11 +217,17 @@ const obsolete=built.find(i=>C.lvl[i]>0&&C.lvl[i]<=1&&need[categoryOf(T[i])]<-45
 if(obsolete!==undefined&&!rand(6)&&demolishZoneItem(obsolete,acc)){toast='Developing Zone hat ein ungenutztes Gebäude abgerissen';return}
 // Stadtgrün: ungefähr eine Park-/Waldfläche je acht bebaute Felder anstreben.
 const greenNeed=Math.max(1,Math.ceil(built.length/8));if(built.length>=4&&greenCount<greenNeed&&lots.length){const i=lots.find(q=>!nearOther(q,1,industry));if(i!==undefined&&(devFundsUnlimited()||acc.money>=D[PARK][1])){put(take(i),PARK,acc);return}}
-// Windparks: Developing Zones bauen bis zu drei Windräder als kleinen, vom Wohnen abgerückten Park.
-const isBuiltTile=t=>t!==GRASS&&t!==FOREST;
-// Windparks benötigen einen freien Sicherheitsabstand von mindestens 6 Feldern zu jedem gebauten Objekt.
-// Für Windräder dürfen deshalb auch freie Flächen ohne direkte Straßennähe genutzt werden.
-let windSites=L.filter(i=>free(i)&&!C.wet[i]&&!nearOther(i,6,isBuiltTile));if(built.length>=8&&windCount<3&&windSites.length&&(dark>=0||windCount==0)){let anchor=-1,added=0;for(let k=0;k<Math.min(2,3-windCount)&&windSites.length;k++){if(!devFundsUnlimited()&&acc.money<D[WIND][1])break;let at=anchor<0?rand(windSites.length):windSites.findIndex(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5);if(at<0)break;const i=windSites.splice(at,1)[0];if(put(take(i),WIND,acc)){added++;if(anchor<0)anchor=i;windSites=windSites.filter(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5)}}if(added){toast='Developing Zone hat einen Windpark mit 6-Felder-Sicherheitsabstand angelegt';return}}
+// Windparks: Die Zielgröße variiert pro Standort zwischen 2 und 8 Windrädern.
+// Ein markiertes Anker-Windrad speichert die Zielgröße in C.mix und hält sie auch nach Speichern/Laden stabil.
+// Andere Gebäude und Straßen bleiben mindestens 6 Tiles vom gesamten Park entfernt; Windräder desselben Parks dürfen innerhalb des Clusters stehen.
+const parkSet=new Set(windTiles),isOtherBuilt=(j,t)=>t!==GRASS&&t!==FOREST&&!(t===WIND&&parkSet.has(j));
+let windSites=L.filter(i=>free(i)&&!C.wet[i]&&!nearOtherIndex(i,6,isOtherBuilt));
+let anchor=windTiles.find(i=>C.mix[i]>=2&&C.mix[i]<=8);
+if(anchor===undefined&&windTiles.length)anchor=windTiles[0];
+if(anchor===undefined&&windSites.length)anchor=windSites[rand(windSites.length)];
+let targetSize=anchor===undefined?0:(C.mix[anchor]>=2&&C.mix[anchor]<=8?C.mix[anchor]:windParkSize(anchor));
+if(windTiles.length&&!(C.mix[anchor]>=2&&C.mix[anchor]<=8)){C.mix[anchor]=targetSize;touch(anchor)}
+if(built.length>=8&&windCount<targetSize&&windSites.length){let added=0;for(let k=0;k<Math.min(2,targetSize-windCount)&&windSites.length;k++){if(!devFundsUnlimited()&&acc.money<D[WIND][1])break;const at=windCount===0&&added===0?windSites.indexOf(anchor):windSites.findIndex(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5);if(at<0)break;const i=windSites.splice(at,1)[0];if(put(take(i),WIND,acc)){added++;if(i===anchor){C.mix[i]=targetSize;touch(i)}windSites=windSites.filter(q=>cheb(q,anchor)>=2&&cheb(q,anchor)<=5)}}if(added){toast=`Developing Zone hat einen Windpark mit ${targetSize} Windrädern angelegt (6-Tile-Schutzabstand)`;return}}
 // Solarflächen begrenzen: höchstens zwei je Zone und maximal eine je zwölf bebaute Felder.
 const solarLimit=Math.min(2,Math.floor(built.length/12));
 if(solarCount>solarLimit){const excess=L.find(i=>T[i]==SOLAR);if(excess!==undefined&&demolishZoneItem(excess,acc)){toast='Developing Zone hat überschüssige Solaranlagen entfernt';return}}
@@ -422,6 +433,10 @@ function keep(d,name){const{j,...o}=d;o.name=name||'';const t=JSON.stringify(o);
 // Die Developing-Zone-KI nutzt alle Hersteller, gespeicherte Spielerdesigns und erstellt zusätzlich eigene Windrad-Entwürfe.
 const DZ_WIND_COLORS=[0xE9EEF2,0xC9D7E2,0x6E8798,0x3D5A6C,0x4F8A67,0xD6B45A,0xC76B4A,0x8B6AAE,0x3D9C9A,0xF0F0E8,0x424B54];
 function devWindVariant(){
+ // 90 % der KI-Windräder stammen von Nordwind, Aerovia oder Gigawerk; andere Hersteller bleiben selten.
+ const roll=Math.random();
+ if(roll<.9){const maker=roll<.35?0:roll<.65?1:2;return wid(maker,rand(8))}
+ if(roll<.98){return wid(3+rand(6),rand(8))}
  const auto=DES.map((d,i)=>({d,i})).filter(q=>q.d&&String(q.d.name||'').startsWith('DZ-Entwurf'));
  if(auto.length<6&&(auto.length===0||Math.random()<.35)){
   const baseV=Math.random()<.5?rand(48):207+rand(48),d={...spec(baseV)};delete d.j;
